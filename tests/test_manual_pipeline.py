@@ -1,4 +1,4 @@
-﻿"""Integration tests for manual xlsx-driven pipeline mode."""
+"""Integration tests for manual xlsx-driven pipeline mode."""
 
 from __future__ import annotations
 
@@ -104,11 +104,8 @@ def test_run_pipeline_manual_mode_writes_artifacts_and_calls_render(monkeypatch,
     )
 
     assert called["render"] == 5  # 4 cuts + 1 concat
-    assert (artifacts_dir / "manual_segments.json").exists()
-    # Edit plan is now named per-output: edit_plan_{stem}.json
-    edit_plan_files = list(artifacts_dir.glob("edit_plan_*.json"))
-    assert len(edit_plan_files) >= 1
-    plan = json.loads(edit_plan_files[0].read_text(encoding="utf-8"))
+    assert (artifacts_dir / "cache" / "manual_segments.json").exists()
+    plan = json.loads((artifacts_dir / "runs" / "out" / "edit_plan.json").read_text(encoding="utf-8"))
     assert len(plan) == 4
     assert plan[0]["role"] == "hook"
     assert plan[-1]["role"] == "closing"
@@ -202,7 +199,7 @@ def test_run_pipeline_manual_mode_asr_llm_uses_full_segments(monkeypatch, tmp_pa
     )
 
     assert captured["asr_segments_count"] >= 1
-    assert (artifacts_dir / "manual_segments.json").exists()
+    assert (artifacts_dir / "cache" / "manual_segments.json").exists()
 
 
 def test_run_pipeline_applies_manual_review_criteria_override(monkeypatch, tmp_path) -> None:
@@ -270,7 +267,7 @@ def test_run_pipeline_manual_mode_records_signature_after_render(monkeypatch, tm
         build_manual_edit_plans_fn=_fake_plan_builder_for_labels(video_dir),
     )
 
-    history_path = artifacts_dir / "used_plan_signatures.txt"
+    history_path = artifacts_dir / "cache" / "used_plan_signatures.txt"
     assert history_path.exists()
     assert "1_痛点_001" in history_path.read_text(encoding="utf-8")
 
@@ -337,7 +334,7 @@ def test_run_pipeline_manual_mode_writes_rejected_reviews_before_failure(tmp_pat
             build_manual_edit_plans_fn=fake_build_manual_edit_plans,
         )
 
-    rejected_path = artifacts_dir / "rejected_plans.jsonl"
+    rejected_path = artifacts_dir / "runs" / "out" / "rejected_plans.jsonl"
     assert rejected_path.exists()
     assert "bad bridge" in rejected_path.read_text(encoding="utf-8")
 def test_run_pipeline_manual_mode_groups_outputs_by_input_folder(monkeypatch, tmp_path) -> None:
@@ -369,8 +366,10 @@ def test_run_pipeline_manual_mode_groups_outputs_by_input_folder(monkeypatch, tm
     def fake_run_manual_pipeline(**kwargs):
         captured["output_video"] = kwargs["output_video"]
         kwargs["artifacts_dir"].mkdir(parents=True, exist_ok=True)
-        (kwargs["artifacts_dir"] / "manual_segments.json").write_text("[]", encoding="utf-8")
-        (kwargs["artifacts_dir"] / "edit_plan_out.json").write_text("[]", encoding="utf-8")
+        (kwargs["artifacts_dir"] / "cache").mkdir(parents=True, exist_ok=True)
+        (kwargs["artifacts_dir"] / "runs" / "out").mkdir(parents=True, exist_ok=True)
+        (kwargs["artifacts_dir"] / "cache" / "manual_segments.json").write_text("[]", encoding="utf-8")
+        (kwargs["artifacts_dir"] / "runs" / "out" / "edit_plan.json").write_text("[]", encoding="utf-8")
 
     monkeypatch.setattr("vcut.core.pipeline.run_manual_pipeline", fake_run_manual_pipeline)
 
@@ -385,8 +384,7 @@ def test_run_pipeline_manual_mode_groups_outputs_by_input_folder(monkeypatch, tm
 
     grouped_dir = artifacts_dir / group_name
     assert grouped_dir.exists()
-    assert (grouped_dir / "manual_segments.json").exists()
-    edit_plan_files = list(grouped_dir.glob("edit_plan_*.json"))
-    assert len(edit_plan_files) >= 1
+    assert (grouped_dir / "cache" / "manual_segments.json").exists()
+    assert (grouped_dir / "runs" / "out" / "edit_plan.json").exists()
     assert Path(captured["output_video"]) == (grouped_dir / "out.mp4").resolve(strict=False)
 

@@ -101,6 +101,16 @@ DEFAULT_CONFIG: dict = {
             "criteria": DEFAULT_REVIEW_CRITERIA_ITEMS_ZH,
         },
     },
+    "auto_slice": {
+        "visual_scan_enabled": True,
+        "visual_sample_interval_seconds": 1.0,
+        "max_visual_frames_per_video": 90,
+        "visual_candidate_min_seconds": 1.5,
+        "visual_candidate_gap_tolerance_seconds": 1.5,
+        "shot_detect_enabled": True,
+        "shot_diff_threshold": 0.32,
+        "shot_sample_fps": 2.0,
+    },
     "render": {
         "enabled": True,
         "temp_dir": "render_tmp",
@@ -248,3 +258,4 @@ def load_config(config_path: str | None = None) -> dict:
     merged = _deep_merge(DEFAULT_CONFIG, loaded)
     merged = _apply_unified_api_overrides(merged, loaded)
     return _apply_unified_model_overrides(merged, loaded)
+

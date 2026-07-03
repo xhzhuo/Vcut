@@ -6,11 +6,59 @@ VCut 当前阶段的重点是把 manual 模式定位校准为“广告混剪初�
 
 ## 当前状态
 
-- 已能完成：中文 prompt 外置、用户 goal 结构化、goal normalization 失败时降级为默认结构化 goal、selector/reviewer 使用结构化目标、reviewer 按广告混剪标准审核、Web 输出/文件管理增强、Web 前端轻量 UX 优化。
-- 尚未完成：还没有做片段内二次剪辑；manual 模式仍然只能从 xlsx 已切好的片段中选择并拼接。
+- 已能完成：中文 prompt 外置、用户 goal 结构化、goal normalization 失败时降级为默认结构化 goal、selector/reviewer 使用结构化目标、reviewer 按广告混剪标准审核、Web 输出/文件管理增强、Web 前端轻量 UX 优化、自动切片方案生成与确认。
+- 尚未完成：还没有做片段内二次剪辑；manual 模式仍然只能从 xlsx 已切好的片段中选择并拼接；自动切片 v1 只生成可复核方案，不做一键自动成片。
 - 当前主要风险：广告节奏和素材粒度诊断仍未做；真实成片如果 xlsx 候选本身偏长，系统只能选择和拼接，不能自动把片段内节奏剪短。
 
 ## 最近完成
+
+### 2026-06-24
+- 修改内容：自动切片视觉扫描遇到视觉服务明确返回 `The request was rejected because it was considered high risk` 时，不再终止整个任务。该单帧会被记录为 `analysis_status=blocked` 和 `block_reason`，视觉候选生成会显式忽略 blocked 帧；其他非 JSON、网络和接口错误仍保持失败，不做降级伪造。
+- 影响文件：`vcut/auto_slice/visual_scan.py`、`vcut/auto_slice/visual_candidates.py`、`tests/test_auto_slice.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：新增 blocked 分类、继续扫描和候选过滤测试；`python -m pytest -q tests/test_auto_slice.py` 通过，18 passed；全量 `python -m pytest -q tests` 通过，222 passed。真实续跑新康泰克成功，19/19 个视频完成视觉缓存，共 771 帧、1 帧 blocked；生成 74 个片段，覆盖 19 个视频和 4 个标签；`inputs/新康泰克/切片方案.auto.xlsx` 与对应 artifacts 已于 2026-06-24 18:54 更新。
+### 2026-06-23
+- 修改内容：定位自动切片 `画面扫描` 失败的真实原因：视觉模型返回了非 JSON 内容，导致 `Visual frame API did not return a JSON object.`。已增强 `visual_scan.py` 的视觉帧请求：增加 system JSON-only 指令、`temperature: 0.0`、`response_format: {"type":"json_object"}`，并在解析失败时把模型原文片段写入错误信息，便于后续诊断。
+- 影响文件：`vcut/auto_slice/visual_scan.py`、`tests/test_auto_slice.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_auto_slice.py tests/test_web_progress.py` 通过，34 passed；`python -m pytest -q tests` 通过，219 passed；前端脚本静态解析通过。真实一帧视觉 API 验证因会外发本地视频帧，未在无用户明确授权下执行。
+- 修改内容：针对 Web 自动切片失败停在 `视觉查询` 后、页面显示“智能选片暂时没有完成”的问题，确认实际失败点在 `visual_scan` 之前/期间：`artifacts/新康泰克/auto_slice/` 已写出 `visual_queries.json`，但没有新的 `visual_frames.json`，`visual_frames/` 为空。新增自动切片失败诊断：子进程失败 tail 会写入 `artifacts/<brand>/auto_slice/error.log`，视觉扫描/API/key 类错误会显示为“画面扫描...”而不是“智能选片”。
+- 影响文件：`vcut/web/app.py`、`tests/test_web_progress.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_web_progress.py tests/test_auto_slice.py` 通过，32 passed；`python -m pytest -q tests` 通过，217 passed；前端脚本静态解析通过；8093 Web 服务已重启并通过 HTTP 200 smoke check。
+
+- 修改内容：自动切片标签定义不再暴露或接受“候选数”作为用户配置。`max_segments` 已从默认 profile、Web 表单、保存 payload 和品牌示例 profile 中移除；后端继续兼容旧 JSON 里的该字段但会在规范化时丢弃。标签匹配现在固定为每个视频内每个标签只保留 1 个最符合定义的最佳片段。
+- 影响文件：`vcut/auto_slice/profile.py`、`vcut/auto_slice/label_matcher.py`、`vcut/web/index.html`、`inputs/新康泰克/slice_profile.json`、`inputs/辅舒良/slice_profile.json`、`docs/auto_slice_profiles/xinkangtaike_slice_profile_test.*`、`tests/test_auto_slice.py`、`tests/test_web_progress.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_auto_slice.py tests/test_web_progress.py` 通过，31 passed；`python -m pytest -q tests` 通过，216 passed；前端脚本静态解析通过。
+
+- 修改内容：修复自动切片子进程失败时页面只显示 `interrupted (0%)` 的问题。失败时后端会保留已检测到的自动切片进度，不再硬重置为 0%；前端会在进度区域显示“自动切片失败：...”并补齐视觉定位阶段标签。
+- 影响文件：`vcut/web/app.py`、`vcut/web/index.html`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_web_progress.py tests/test_auto_slice.py` 通过，31 passed；`python -m pytest -q tests` 通过，216 passed；前端脚本静态解析通过；`python main.py --help` 通过；已在 8093 启动更新后的 Web 服务并通过 HTTP 200 smoke check。
+- 修改内容：自动切片新增通用视觉定位能力，不针对任何品牌、行业或固定标签。新增视觉查询、视觉帧扫描、视觉候选、轻量镜头边界和候选合并链路；pipeline 现在按 `metadata -> ASR -> shot_detect -> visual_query -> visual_scan -> text candidates -> visual candidates -> merge -> label match -> boundary refine -> xlsx` 运行。matcher 会同时使用文本、通用视觉证据和 shot 信息；boundary refiner 会用 visual span / shot boundary 做尾帧保护。
+- 影响文件：`vcut/auto_slice/visual_query.py`、`vcut/auto_slice/visual_scan.py`、`vcut/auto_slice/visual_candidates.py`、`vcut/auto_slice/shot_detect.py`、`vcut/auto_slice/candidate_merge.py`、`vcut/auto_slice/pipeline.py`、`vcut/auto_slice/label_matcher.py`、`vcut/auto_slice/boundary_refiner.py`、`vcut/core/config.py`、`vcut/web/app.py`、`vcut/web/index.html`、`tests/test_auto_slice.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_auto_slice.py tests/test_web_progress.py` 通过，30 passed；前端脚本静态解析通过；`python -m pytest -q tests` 通过，215 passed。真实素材视觉扫描会调用外部视觉模型，未在本次自动执行。
+
+### 2026-06-23
+
+- 修改内容：调整自动切片标签匹配语义，从“全素材池每个标签 top N”改为“按视频分组逐个匹配”。该规则随后已收敛为每个视频内每个标签只保留 1 个最佳片段；Excel writer 会保留输入目录里的全部视频行，未命中的标签留空，方便用户在 Web 中复核和补齐。
+- 影响文件：`vcut/auto_slice/label_matcher.py`、`vcut/auto_slice/xlsx_writer.py`、`vcut/auto_slice/pipeline.py`、`vcut/web/index.html`、`tests/test_auto_slice.py`、`PROJECT_HANDOFF.md`。同时用现有 `refined_segments.json` 本地重写了 `inputs/新康泰克/切片方案.auto.xlsx` 和对应 artifact xlsx，使 19 个视频全部出现在方案中；原先没被旧 LLM 匹配选中的 `2.mp4`、`3.mp4`、`4.mp4`、`5.mp4`、`6.mp4`、`7.mp4`、`8.mp4` 当前为空行。
+- 验证结果：`python -m pytest -q tests/test_auto_slice.py` 通过，7 passed；`python -m pytest -q tests` 通过，210 passed；前端脚本静态解析通过。真实重新匹配新康泰克需要调用外部 LLM，当前被数据外发风险拦截，需用户明确批准后再跑。
+
+### 2026-06-23
+
+- 修改内容：基于 `inputs/新康泰克/切片方案.xlsx` 的现有人工标签，新增自动切片测试标签定义文档和可直接加载的 JSON profile。标签包括 `痛点`、`适用症状/场景`、`成分功效`、`机制号召`；文档记录了人工方案的片段覆盖、时长范围、边界规则、验收点，以及现有 xlsx 中全角冒号时间码可能被误读的问题。
+- 影响文件：`docs/auto_slice_profiles/xinkangtaike_slice_profile_test.md`、`docs/auto_slice_profiles/xinkangtaike_slice_profile_test.json`、`inputs/新康泰克/slice_profile.json`、`PROJECT_HANDOFF.md`。Web 可直接读取的 profile 副本已放在品牌目录。
+- 验证结果：`python -B -c "from vcut.auto_slice.profile import load_slice_profile; ..."` 成功读取 4 个标签。
+
+### 2026-06-23
+
+- 修改内容：新增自动切片第一版。用户可通过 CLI 或 Web 为品牌视频定义 `slice_profile.json` 标签方案，系统生成可复核的 `切片方案.auto.xlsx`；Web 支持保存切片定义、创建自动切片任务、查看/编辑结果表格、保存自动方案，并在用户确认后复制为正式 `切片方案.xlsx`。现有 manual 成片生成仍只读取正式 `切片方案.xlsx`，不会被自动切片直接触发。
+- 影响文件：`vcut/auto_slice/*`、`main.py`、`vcut/core/pipeline.py`、`vcut/web/app.py`、`vcut/web/index.html`、`tests/test_auto_slice.py`、`tests/test_web_progress.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_auto_slice.py tests/test_web_progress.py` 通过，23 passed；`python -m pytest -q tests/test_manual_pipeline.py tests/test_manual_segments_strategy.py` 通过，37 passed；`python -m pytest -q tests` 通过，208 passed；前端脚本静态解析 `node -e ... new Function(scripts)` 通过。
+
+### 2026-06-23
+
+- 修改内容：规整 manual/Web 输出路径。manual 模式改为将跨任务缓存写入 `artifacts/<brand>/cache/`，包括 `manual_asr/`、`manual_visual/`、`manual_segments.json`、`manual_transcripts.json`、`manual_visual.json`、`used_plan_signatures.txt`；单次成片审计产物写入 `artifacts/<brand>/runs/<video_stem>/`，包括 `edit_plan.json`、`review.json`、`rejected_plans.jsonl` 和失败时保留的 `render_tmp/`；Web 成品继续优先写 `output/<brand>/`，仅在 output 不可写时落到 `artifacts/<brand>/outputs/`，成品管理兼容读取旧扁平 edit plan。
+- 清理内容：按用户要求清理 `artifacts/百事可乐/` 历史产物，只保留并迁移 `manual_asr/` 与 `manual_visual/` 到 `artifacts/百事可乐/cache/`；旧 mp4、旧 edit_plan/review/rejected/signature、旧 render_tmp、重复嵌套 `artifacts/百事可乐/百事可乐/` 已删除。
+- 影响文件：`vcut/core/pipeline_manual.py`、`vcut/web/app.py`、`tests/test_manual_pipeline.py`、`tests/test_web_progress.py`、`PROJECT_HANDOFF.md`。
+- 验证结果：`python -m pytest -q tests/test_manual_pipeline.py tests/test_web_progress.py` 通过，22 passed；`python -m pytest -q tests` 通过，201 passed；清理后 `artifacts/百事可乐/` 顶层只剩 `cache/`，其中包含 `manual_asr/` 和 `manual_visual/`。
 
 ### 2026-06-18
 
@@ -92,7 +140,8 @@ VCut 当前阶段的重点是把 manual 模式定位校准为“广告混剪初�
 
 1. 增加广告节奏诊断：不做片段内剪辑，但提示“开头候选偏长/产品进入慢/建议在 xlsx 中补更短 hook 候选”。
 2. 增加产品露出时间线和素材粒度报告：第一段是否有品牌线索、中段是否清晰展示产品、结尾是否品牌/情绪收束。
-3. 把 Web 的“任务状态只存在内存中”升级为可恢复任务记录，避免服务重启后完成页下载入口失效。
+3. 对自动切片补真实素材产品验收：检查 `痛点描述`、`产品展示`、`结尾 CTA` 的首尾边界，并按需要升级 shot boundary/word-level alignment。
+4. 把 Web 的“任务状态只存在内存中”升级为可恢复任务记录，避免服务重启后完成页下载入口失效。
 
 暂时不要做：
 

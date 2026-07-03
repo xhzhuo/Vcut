@@ -1,4 +1,4 @@
-"""CLI entrypoint for VCut — manual mode only."""
+"""CLI entrypoint for VCut."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ def build_parser() -> argparse.ArgumentParser:
     """Build command line argument parser."""
     parser = argparse.ArgumentParser(
         prog="vcut",
-        description="VCut — manual video editing with xlsx segments.",
+        description="VCut — manual video editing and automatic slicing.",
     )
-    parser.add_argument("--output-video", required=True, help="Path to output video file.")
+    parser.add_argument("--output-video", default=None, help="Path to output video file for manual render mode.")
     parser.add_argument(
         "--config",
         default=None,
@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--manual-xlsx",
-        required=True,
+        default=None,
         help="Path to manual slicing xlsx file.",
     )
     parser.add_argument(
@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--labels",
         nargs="+",
-        required=True,
+        default=None,
         help="Label sequence for manual mode, e.g. pain scene benefit cta",
     )
     parser.add_argument(
@@ -85,17 +85,56 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Explicit group/brand name for artifacts directory. Overrides auto-inference.",
     )
+    parser.add_argument(
+        "--auto-slice-dir",
+        default=None,
+        help="Directory containing source videos for automatic slicing.",
+    )
+    parser.add_argument(
+        "--slice-profile",
+        default=None,
+        help="Path to slice_profile.json for automatic slicing.",
+    )
+    parser.add_argument(
+        "--auto-slice-output",
+        default=None,
+        help="Path to generated auto-slice xlsx file.",
+    )
     return parser
 
 
 def main() -> None:
-    """Parse args and trigger manual pipeline."""
+    """Parse args and trigger pipeline."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s — %(message)s",
     )
     parser = build_parser()
     args = parser.parse_args(sys.argv[1:])
+
+    if args.auto_slice_dir:
+        missing = [
+            name
+            for name, value in (
+                ("--slice-profile", args.slice_profile),
+                ("--auto-slice-output", args.auto_slice_output),
+            )
+            if not value
+        ]
+        if missing:
+            parser.error("auto-slice mode requires " + ", ".join(missing))
+    else:
+        missing = [
+            name
+            for name, value in (
+                ("--output-video", args.output_video),
+                ("--manual-xlsx", args.manual_xlsx),
+                ("--labels", args.labels),
+            )
+            if not value
+        ]
+        if missing:
+            parser.error("manual mode requires " + ", ".join(missing))
 
     run_pipeline(
         output_video=args.output_video,
@@ -112,6 +151,9 @@ def main() -> None:
         manual_unique_src_video=args.manual_unique_src_video,
         manual_review_criteria=args.manual_review_criteria,
         group_name=args.group_name,
+        auto_slice_dir=args.auto_slice_dir,
+        slice_profile=args.slice_profile,
+        auto_slice_output=args.auto_slice_output,
     )
 
 

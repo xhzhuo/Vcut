@@ -207,6 +207,21 @@
   }
   .config-summary strong { color: #e0e0e0; }
 
+  /* Auto-slice */
+  .slice-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .slice-label-list { display: grid; gap: 12px; margin-bottom: 16px; }
+  .slice-label-card { background: #111; border: 1px solid #2a2a2a; border-radius: 8px; padding: 14px; }
+  .slice-label-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .slice-label-title { font-size: 14px; font-weight: 600; color: #ddd; }
+  .slice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .slice-grid .form-group { margin-bottom: 0; }
+  .slice-range-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .slice-result-panel { display: none; margin-top: 18px; }
+  .slice-result-panel.active { display: block; }
+  .slice-status { color: #888; font-size: 13px; line-height: 1.7; margin-bottom: 14px; }
+  .slice-result-table input { width: 86px; padding: 6px 8px; background: #111; border: 1px solid #333; border-radius: 6px; color: #e0e0e0; }
+  .slice-result-table .reason-cell { max-width: 220px; color: #888; font-size: 12px; }
+  .status-pill { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 12px; background: #1a1a1a; color: #aaa; margin-left: 6px; }
   /* Management page */
   .brand-list { margin-bottom: 24px; }
   .brand-row {
@@ -411,6 +426,7 @@
     .brand-grid { grid-template-columns: 1fr; }
     .tabs { overflow-x: auto; }
     .mode-selector, .new-brand-row, .upload-row { flex-direction: column; }
+    .slice-grid, .slice-range-row { grid-template-columns: 1fr; }
     .mode-option, .new-brand-row input, .new-brand-row button, .upload-btn { width: 100%; }
     .output-header, .brand-row, .file-row { align-items: flex-start; flex-direction: column; }
     .output-actions, .brand-actions { width: 100%; justify-content: flex-start; }
@@ -463,6 +479,7 @@
 
   <div class="tabs">
     <button class="tab active" data-page="edit" onclick="switchTab('edit')">剪辑</button>
+    <button class="tab" data-page="auto-slice" onclick="switchTab('auto-slice')">自动切片</button>
     <button class="tab" data-page="manage" onclick="switchTab('manage')">素材管理</button>
     <button class="tab" data-page="output" onclick="switchTab('output')">成品管理</button>
   </div>
@@ -590,6 +607,64 @@
     </div>
   </div>
 
+  <!-- ==================== AUTO SLICE PAGE ==================== -->
+  <div class="page" id="page-auto-slice">
+    <div id="auto-slice-brand-section">
+      <p class="section-title">选择品牌生成切片方案</p>
+      <div class="brand-grid" id="auto-slice-brand-grid"></div>
+      <div id="auto-slice-no-brands" style="display:none; color:#888; text-align:center; padding:40px 0;">
+        暂无可切片素材，请先到「素材管理」创建品牌并上传视频
+      </div>
+    </div>
+
+    <div class="config-section" id="auto-slice-config-section">
+      <p class="section-title">自动切片定义</p>
+      <div class="config-summary" id="auto-slice-summary"></div>
+      <div class="slice-toolbar">
+        <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" type="button" onclick="addDefaultSliceLabels()">使用默认模板</button>
+        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="addSliceLabel()">新增标签</button>
+        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="saveSliceProfile()">保存定义</button>
+      </div>
+      <div class="slice-label-list" id="slice-label-list"></div>
+      <div class="button-row" style="margin-top:12px;">
+        <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" id="auto-slice-start-btn" type="button" onclick="startAutoSlice()">生成切片方案</button>
+        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="resetAutoSlicePage()">返回选择品牌</button>
+      </div>
+
+      <div class="slice-result-panel" id="auto-slice-progress-panel">
+        <p class="section-title" style="margin-top:18px;">正在自动切片</p>
+        <div class="stages">
+          <span class="stage-tag" data-auto-stage="starting">准备中</span>
+          <span class="stage-tag" data-auto-stage="transcripts">识别内容</span>
+          <span class="stage-tag" data-auto-stage="shot_detect">镜头边界</span>
+          <span class="stage-tag" data-auto-stage="visual_queries">视觉查询</span>
+          <span class="stage-tag" data-auto-stage="visual_scan">画面扫描</span>
+          <span class="stage-tag" data-auto-stage="candidates">文本候选</span>
+          <span class="stage-tag" data-auto-stage="visual_candidates">视觉候选</span>
+          <span class="stage-tag" data-auto-stage="label_match">匹配标签</span>
+          <span class="stage-tag" data-auto-stage="refine">精修边界</span>
+          <span class="stage-tag" data-auto-stage="xlsx">输出方案</span>
+        </div>
+        <div class="progress-bar-bg"><div class="progress-bar" id="auto-slice-progress-bar"></div></div>
+        <div class="stage-text" id="auto-slice-stage-text">准备中...</div>
+      </div>
+
+      <div class="slice-result-panel" id="auto-slice-result-panel">
+        <p class="section-title" style="margin-top:18px;">自动切片结果</p>
+        <div class="slice-status" id="auto-slice-result-status"></div>
+        <div class="table-scroll">
+          <table class="plan-table slice-result-table">
+            <thead><tr><th>#</th><th>视频</th><th>标签</th><th>开始</th><th>结束</th><th>时长</th><th>置信度</th><th>边界</th><th>理由</th><th></th></tr></thead>
+            <tbody id="auto-slice-result-body"></tbody>
+          </table>
+        </div>
+        <div class="button-row">
+          <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="saveAutoSliceResult()">保存自动切片方案</button>
+          <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" type="button" onclick="confirmAutoSlice(false)">设为正式切片方案</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <!-- ==================== MANAGE PAGE ==================== -->
   <div class="page" id="page-manage">
     <p class="section-title">素材管理</p>
@@ -687,6 +762,11 @@ let currentTaskId = null;
 let pollTimer = null;
 let expandedBrand = null;
 let pollFailureCount = 0;
+let autoSliceBrand = null;
+let autoSliceProfile = { labels: [] };
+let autoSliceTaskId = null;
+let autoSlicePollTimer = null;
+let autoSliceSegments = [];
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -806,6 +886,7 @@ function switchTab(page) {
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
   if (page === 'manage') { loadStorage(); loadManageBrands(); }
   else if (page === 'output') { loadStorage(); loadOutputBrandSelect(); }
+  else if (page === 'auto-slice') { loadAutoSliceBrands(); }
   else { loadReviewCriteria(); loadBrands(); if (selectedBrand) loadPrompts(selectedBrand); }
 }
 
@@ -826,12 +907,15 @@ async function loadBrands() {
 
     brands.forEach(b => {
       const card = document.createElement('div');
-      card.className = 'brand-card' + (b.has_xlsx ? '' : ' no-xlsx');
+      const hasVideo = (Number(b.video_count) || 0) > 0;
+      const status = b.has_xlsx ? '有切片方案' : b.has_auto_xlsx ? '待确认切片方案' : hasVideo ? '可自动切片' : '无视频';
+      card.className = 'brand-card' + (b.has_xlsx || hasVideo ? '' : ' no-xlsx');
       card.innerHTML = `
         <div class="brand-name">${escapeHtml(b.name)}</div>
-        <div class="brand-info">${Number(b.video_count) || 0} 个视频${b.has_xlsx ? '' : '（无切片方案）'}</div>
+        <div class="brand-info">${Number(b.video_count) || 0} 个视频<span class="status-pill">${escapeHtml(status)}</span></div>
       `;
       if (b.has_xlsx) card.onclick = () => selectBrand(b.name, card);
+      else if (hasVideo) card.onclick = () => { switchTab('auto-slice'); setTimeout(() => selectAutoSliceBrand(b.name), 0); };
       grid.appendChild(card);
     });
   } catch (e) {
@@ -1035,6 +1119,321 @@ function resetUI() {
   if (pollTimer) clearTimeout(pollTimer);
 }
 
+// ==================== AUTO SLICE PAGE ====================
+const DEFAULT_SLICE_LABELS = [
+  {
+    name: '痛点描述',
+    intent: '找到用户描述问题、困扰、麻烦或需求的片段，适合作为广告开头。',
+    positive_criteria: ['出现明确问题、困扰、抱怨、需求或使用前状态。'],
+    negative_criteria: ['不要包含产品解决方案、购买引导或纯品牌露出。'],
+    boundary_rules: { start: '从痛点句或问题场景开始。', end: '在进入解决方案、产品展示或 CTA 前结束。' },
+    duration: { min_seconds: 2, max_seconds: 8 }
+  },
+  {
+    name: '产品展示',
+    intent: '找到清晰展示产品、使用动作、卖点或效果的片段。',
+    positive_criteria: ['产品或关键使用动作清楚可见。'],
+    negative_criteria: ['不要选择纯铺垫、纯情绪或与产品无关的空镜。'],
+    boundary_rules: { start: '从产品或使用动作开始可辨认的位置切入。', end: '在产品展示或卖点表达完成后结束。' },
+    duration: { min_seconds: 2, max_seconds: 10 }
+  },
+  {
+    name: '结尾 CTA',
+    intent: '找到品牌收束、行动号召、情绪落点或口号片段。',
+    positive_criteria: ['有明确收束感，适合作为成片结尾。'],
+    negative_criteria: ['不要带入下一场景的开头帧或新的无关话题。'],
+    boundary_rules: { start: '从收束句、品牌露出或情绪落点开始。', end: '在结尾动作完成处结束，不带入下一场景。' },
+    duration: { min_seconds: 2, max_seconds: 8 }
+  }
+];
+
+async function loadAutoSliceBrands() {
+  const grid = document.getElementById('auto-slice-brand-grid');
+  const empty = document.getElementById('auto-slice-no-brands');
+  grid.innerHTML = '';
+  try {
+    const resp = await fetch('/api/brands');
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '加载失败'); }
+    const brands = await resp.json();
+    const available = brands.filter(b => (Number(b.video_count) || 0) > 0);
+    empty.style.display = available.length ? 'none' : 'block';
+    available.forEach(b => {
+      const card = document.createElement('div');
+      const status = b.has_xlsx ? '有正式方案' : b.has_auto_xlsx ? '待确认' : b.has_slice_profile ? '有切片定义' : '可自动切片';
+      card.className = 'brand-card';
+      card.innerHTML = `
+        <div class="brand-name">${escapeHtml(b.name)}</div>
+        <div class="brand-info">${Number(b.video_count) || 0} 个视频<span class="status-pill">${escapeHtml(status)}</span></div>`;
+      card.onclick = () => selectAutoSliceBrand(b.name, card);
+      grid.appendChild(card);
+    });
+  } catch (e) {
+    grid.innerHTML = `<div style="color:#ffb3b3;">${failMessage('load')}</div>`;
+  }
+}
+
+async function selectAutoSliceBrand(name, cardEl = null) {
+  autoSliceBrand = name;
+  document.querySelectorAll('#auto-slice-brand-grid .brand-card').forEach(c => c.classList.remove('selected'));
+  if (cardEl) cardEl.classList.add('selected');
+  document.getElementById('auto-slice-brand-section').style.display = 'none';
+  document.getElementById('auto-slice-config-section').classList.add('active');
+  document.getElementById('auto-slice-summary').innerHTML = `<strong>品牌：</strong>${escapeHtml(name)}<br><strong>状态：</strong>可生成或复核自动切片方案`;
+  document.getElementById('auto-slice-progress-panel').classList.remove('active');
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(name)}/slice-profile`);
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '读取失败'); }
+    autoSliceProfile = await resp.json();
+    renderSliceProfileForm();
+    await loadAutoSliceResult(false);
+  } catch (e) {
+    autoSliceProfile = { labels: DEFAULT_SLICE_LABELS.map(x => JSON.parse(JSON.stringify(x))) };
+    renderSliceProfileForm();
+    showToast('已载入默认切片模板', 'error');
+  }
+}
+
+function resetAutoSlicePage() {
+  autoSliceBrand = null;
+  autoSliceTaskId = null;
+  autoSliceSegments = [];
+  if (autoSlicePollTimer) clearTimeout(autoSlicePollTimer);
+  document.getElementById('auto-slice-brand-section').style.display = 'block';
+  document.getElementById('auto-slice-config-section').classList.remove('active');
+  document.getElementById('auto-slice-progress-panel').classList.remove('active');
+  document.getElementById('auto-slice-result-panel').classList.remove('active');
+  loadAutoSliceBrands();
+}
+
+function addDefaultSliceLabels() {
+  autoSliceProfile = { labels: DEFAULT_SLICE_LABELS.map(x => JSON.parse(JSON.stringify(x))) };
+  renderSliceProfileForm();
+}
+
+function addSliceLabel(label = null) {
+  const next = label || {
+    name: '新标签', intent: '', positive_criteria: [], negative_criteria: [],
+    boundary_rules: { start: '', end: '' }, duration: { min_seconds: 2, max_seconds: 8 }
+  };
+  autoSliceProfile.labels = Array.isArray(autoSliceProfile.labels) ? autoSliceProfile.labels : [];
+  autoSliceProfile.labels.push(next);
+  renderSliceProfileForm();
+}
+
+function removeSliceLabel(index) {
+  autoSliceProfile.labels.splice(index, 1);
+  renderSliceProfileForm();
+}
+
+function moveSliceLabel(index, delta) {
+  const target = index + delta;
+  if (target < 0 || target >= autoSliceProfile.labels.length) return;
+  autoSliceProfile.labels.splice(target, 0, autoSliceProfile.labels.splice(index, 1)[0]);
+  renderSliceProfileForm();
+}
+
+function renderSliceProfileForm() {
+  const list = document.getElementById('slice-label-list');
+  const labels = Array.isArray(autoSliceProfile.labels) ? autoSliceProfile.labels : [];
+  list.innerHTML = labels.map((label, idx) => {
+    const rules = label.boundary_rules || {};
+    const duration = label.duration || {};
+    return `
+      <div class="slice-label-card" data-index="${idx}">
+        <div class="slice-label-head">
+          <span class="slice-label-title">标签 ${idx + 1}</span>
+          <div class="button-row">
+            <button class="btn-icon" type="button" onclick="moveSliceLabel(${idx}, -1)">上移</button>
+            <button class="btn-icon" type="button" onclick="moveSliceLabel(${idx}, 1)">下移</button>
+            <button class="btn-icon danger" type="button" onclick="removeSliceLabel(${idx})">删除</button>
+          </div>
+        </div>
+        <div class="slice-grid">
+          <div class="form-group"><label>标签名</label><input class="form-input slice-name" value="${escapeHtml(label.name || '')}"></div>
+          <div class="form-group"><label>要找的片段</label><textarea class="form-input slice-intent" rows="2">${escapeHtml(label.intent || '')}</textarea></div>
+          <div class="form-group"><label>必须满足</label><textarea class="form-input slice-positive" rows="3">${escapeHtml((label.positive_criteria || []).join('\n'))}</textarea></div>
+          <div class="form-group"><label>不要选</label><textarea class="form-input slice-negative" rows="3">${escapeHtml((label.negative_criteria || []).join('\n'))}</textarea></div>
+          <div class="form-group"><label>开始边界</label><input class="form-input slice-start-rule" value="${escapeHtml(rules.start || '')}"></div>
+          <div class="form-group"><label>结束边界</label><input class="form-input slice-end-rule" value="${escapeHtml(rules.end || '')}"></div>
+        </div>
+        <div class="slice-range-row" style="margin-top:10px;">
+          <div class="form-group"><label>最短时长</label><input class="form-input slice-min" type="number" min="0.1" step="0.1" value="${Number(duration.min_seconds || 2)}"></div>
+          <div class="form-group"><label>最长时长</label><input class="form-input slice-max" type="number" min="0.1" step="0.1" value="${Number(duration.max_seconds || 8)}"></div>
+        </div>
+      </div>`;
+  }).join('') || '<div style="color:#888; font-size:13px; padding:12px 0;">暂无标签，请新增标签或使用默认模板。</div>';
+}
+
+function linesFromText(value) {
+  return String(value || '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+function collectSliceProfileFromForm() {
+  const cards = [...document.querySelectorAll('.slice-label-card')];
+  return { labels: cards.map(card => ({
+    name: card.querySelector('.slice-name').value.trim(),
+    intent: card.querySelector('.slice-intent').value.trim(),
+    positive_criteria: linesFromText(card.querySelector('.slice-positive').value),
+    negative_criteria: linesFromText(card.querySelector('.slice-negative').value),
+    boundary_rules: {
+      start: card.querySelector('.slice-start-rule').value.trim(),
+      end: card.querySelector('.slice-end-rule').value.trim()
+    },
+    duration: {
+      min_seconds: Number(card.querySelector('.slice-min').value),
+      max_seconds: Number(card.querySelector('.slice-max').value)
+    }
+  })) };
+}
+
+async function saveSliceProfile(showSaved = true) {
+  if (!autoSliceBrand) return false;
+  const profile = collectSliceProfileFromForm();
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(autoSliceBrand)}/slice-profile`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(profile)
+    });
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '保存失败'); }
+    autoSliceProfile = await resp.json();
+    renderSliceProfileForm();
+    if (showSaved) showToast('切片定义已保存');
+    return true;
+  } catch (e) {
+    showToast(friendlyError(e.message), 'error');
+    return false;
+  }
+}
+
+async function startAutoSlice() {
+  if (!autoSliceBrand) return;
+  const saved = await saveSliceProfile(false);
+  if (!saved) return;
+  const btn = document.getElementById('auto-slice-start-btn');
+  btn.disabled = true; btn.textContent = '正在提交...';
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(autoSliceBrand)}/auto-slice-tasks`, { method: 'POST' });
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '提交失败'); }
+    const data = await resp.json();
+    autoSliceTaskId = data.id;
+    document.getElementById('auto-slice-result-panel').classList.remove('active');
+    document.getElementById('auto-slice-progress-panel').classList.add('active');
+    updateAutoSliceProgress('starting', 0);
+    pollAutoSliceStatus();
+  } catch (e) { showToast(friendlyError(e.message), 'error'); }
+  finally { btn.disabled = false; btn.textContent = '生成切片方案'; }
+}
+
+async function pollAutoSliceStatus() {
+  if (!autoSliceTaskId) return;
+  try {
+    const resp = await fetch(`/api/auto-slice-tasks/${autoSliceTaskId}`);
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '任务丢失'); }
+    const data = await resp.json();
+    updateAutoSliceProgress(data.stage || 'starting', data.progress || 0);
+    if (data.status === 'done') { await loadAutoSliceResult(true); return; }
+    if (data.status === 'failed') {
+      const msg = friendlyError(data.error || '自动切片失败');
+      document.getElementById('auto-slice-stage-text').textContent = `自动切片失败：${msg}`;
+      showToast(msg, 'error');
+      return;
+    }
+    autoSlicePollTimer = setTimeout(pollAutoSliceStatus, 1500);
+  } catch (e) {
+    autoSlicePollTimer = setTimeout(pollAutoSliceStatus, 3000);
+  }
+}
+
+function updateAutoSliceProgress(stage, pct) {
+  document.getElementById('auto-slice-progress-bar').style.width = pct + '%';
+  const labels = { starting:'正在准备任务', transcripts:'正在识别视频内容', shot_detect:'正在识别镜头边界', visual_queries:'正在准备视觉查询', visual_scan:'正在扫描画面线索', candidates:'正在生成文本候选', visual_candidates:'正在生成视觉候选', label_match:'正在匹配标签', refine:'正在精修边界', xlsx:'正在输出切片方案', complete:'切片方案已生成' };
+  document.getElementById('auto-slice-stage-text').textContent = (labels[stage] || stage) + ` (${pct}%)`;
+  const order = ['starting','transcripts','shot_detect','visual_queries','visual_scan','candidates','visual_candidates','label_match','refine','xlsx'];
+  document.querySelectorAll('[data-auto-stage]').forEach(el => {
+    const s = el.dataset.autoStage;
+    el.classList.toggle('done', order.indexOf(s) < order.indexOf(stage));
+    el.classList.toggle('active', s === stage);
+  });
+}
+
+async function loadAutoSliceResult(showToastOnDone = false) {
+  if (!autoSliceBrand) return;
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(autoSliceBrand)}/auto-slice/result`, {cache:'no-cache'});
+    if (!resp.ok) return;
+    const data = await resp.json();
+    autoSliceSegments = Array.isArray(data.segments) ? data.segments : [];
+    renderAutoSliceResult(data);
+    document.getElementById('auto-slice-result-panel').classList.add('active');
+    if (showToastOnDone) showToast('自动切片方案已生成');
+  } catch (e) { console.error('loadAutoSliceResult failed', e); }
+}
+
+function renderAutoSliceResult(data = {}) {
+  const body = document.getElementById('auto-slice-result-body');
+  document.getElementById('auto-slice-result-status').textContent = `${autoSliceSegments.length} 个片段 · ${escapeHtml(data.xlsx_name || '切片方案.auto.xlsx')}`;
+  body.innerHTML = autoSliceSegments.map((seg, idx) => {
+    const dur = Number(seg.end) - Number(seg.start);
+    return `<tr data-index="${idx}">
+      <td>${idx + 1}</td>
+      <td>${escapeHtml(seg.video_file || seg.video || '')}</td>
+      <td>${escapeHtml(seg.label || '')}</td>
+      <td><input class="slice-row-start" type="number" step="0.001" min="0" value="${Number(seg.start || 0)}"></td>
+      <td><input class="slice-row-end" type="number" step="0.001" min="0" value="${Number(seg.end || 0)}"></td>
+      <td>${Number.isFinite(dur) ? dur.toFixed(1) + 's' : '-'}</td>
+      <td>${Number(seg.confidence || 0).toFixed(2)}</td>
+      <td>${escapeHtml(seg.boundary_method || '')}</td>
+      <td class="reason-cell">${escapeHtml(seg.reason || '')}</td>
+      <td><button class="btn-delete-file" onclick="deleteAutoSliceRow(${idx})">&times;</button></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="10" style="color:#888;">暂无自动切片结果</td></tr>';
+}
+
+function collectAutoSliceResultRows() {
+  return [...document.querySelectorAll('#auto-slice-result-body tr[data-index]')].map(row => {
+    const idx = Number(row.dataset.index);
+    const source = autoSliceSegments[idx] || {};
+    return { ...source, start: Number(row.querySelector('.slice-row-start').value), end: Number(row.querySelector('.slice-row-end').value) };
+  });
+}
+
+function deleteAutoSliceRow(index) {
+  autoSliceSegments.splice(index, 1);
+  renderAutoSliceResult({xlsx_name:'切片方案.auto.xlsx'});
+}
+
+async function saveAutoSliceResult() {
+  if (!autoSliceBrand) return;
+  const segments = collectAutoSliceResultRows();
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(autoSliceBrand)}/auto-slice/result`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({segments})
+    });
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '保存失败'); }
+    const data = await resp.json();
+    autoSliceSegments = data.segments || [];
+    renderAutoSliceResult(data);
+    showToast('自动切片方案已保存');
+  } catch (e) { showToast(friendlyError(e.message), 'error'); }
+}
+
+async function confirmAutoSlice(overwrite) {
+  if (!autoSliceBrand) return;
+  try {
+    const resp = await fetch(`/api/brands/${encodeURIComponent(autoSliceBrand)}/auto-slice/confirm`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({overwrite: !!overwrite})
+    });
+    if (resp.status === 409 && !overwrite) {
+      if (await openModal({ title:'覆盖正式切片方案', message:'正式切片方案已存在，是否用自动切片方案覆盖？', confirmText:'覆盖' }) === true) {
+        return confirmAutoSlice(true);
+      }
+      return;
+    }
+    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '确认失败'); }
+    showToast('已设为正式切片方案');
+    loadBrands();
+    loadManageBrands();
+  } catch (e) { showToast(friendlyError(e.message), 'error'); }
+}
 // ==================== MANAGE PAGE ====================
 let manageExpandedBrand = null;
 
@@ -1063,7 +1462,7 @@ async function loadManageBrands() {
       row.innerHTML = `
         <div class="brand-row-left">
           <span class="brand-row-name">${escapeHtml(b.name)}</span>
-          <span class="brand-row-meta">${Number(b.video_count) || 0} 个视频${b.has_xlsx ? ' · 有切片方案' : ''}</span>
+          <span class="brand-row-meta">${Number(b.video_count) || 0} 个视频${b.has_xlsx ? ' · 有正式切片方案' : b.has_auto_xlsx ? ' · 待确认自动切片方案' : b.has_slice_profile ? ' · 有切片定义' : ''}</span>
         </div>
         <div class="brand-actions">
           <button class="btn-icon" onclick='event.stopPropagation(); toggleFilePanel(${jsArg(b.name)})'>文件</button>
@@ -1137,13 +1536,14 @@ function renderFilePanel(brand, files) {
   let html = '';
 
   files.forEach(f => {
-    const typeClass = f.type === 'xlsx' ? 'xlsx' : f.type === 'video' ? 'video' : '';
+    const typeClass = (f.type === 'xlsx' || f.type === 'auto_xlsx' || f.type === 'profile') ? 'xlsx' : f.type === 'video' ? 'video' : '';
+    const typeLabel = f.type === 'auto_xlsx' ? '自动切片方案' : f.type === 'xlsx' ? '正式切片方案' : f.type === 'profile' ? '切片定义' : f.type;
     html += `
       <div class="file-row">
         <div>
           <span class="file-name">${escapeHtml(f.name)}</span>
           <span class="file-size">${Number(f.size_mb) || 0} MB</span>
-          <span class="file-type ${typeClass}">${escapeHtml(f.type)}</span>
+          <span class="file-type ${typeClass}">${escapeHtml(typeLabel)}</span>
         </div>
         <button class="btn-delete-file" onclick='deleteFile(${jsArg(brand)}, ${jsArg(f.name)})' title="删除">&times;</button>
       </div>
@@ -1157,8 +1557,8 @@ function renderFilePanel(brand, files) {
   html += `
     <div class="upload-row">
       <label class="upload-btn">
-        上传视频或切片方案 (.mp4 / .xlsx)
-        <input type="file" accept=".mp4,.mov,.avi,.mkv,.xlsx,.MP4,.MOV,.AVI,.MKV,.XLSX" onchange='uploadFile(${jsArg(brand)}, this)'>
+        上传视频、切片方案或切片定义 (.mp4 / .xlsx / .json)
+        <input type="file" accept=".mp4,.mov,.avi,.mkv,.xlsx,.json,.MP4,.MOV,.AVI,.MKV,.XLSX,.JSON" onchange='uploadFile(${jsArg(brand)}, this)'>
       </label>
     </div>
   `;
@@ -1787,3 +2187,10 @@ async function deleteOutput(brand, filename) {
 </script>
 </body>
 </html>
+
+
+
+
+
+
+

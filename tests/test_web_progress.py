@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
@@ -97,6 +99,12 @@ def test_public_pipeline_error_hides_technical_details() -> None:
     assert "智能选片" in message
 
 
+def test_public_pipeline_error_explains_visual_scan_failure() -> None:
+    message = web_app._public_pipeline_error("Visual frame API request failed: timed out")
+
+    assert "画面扫描" in message
+    assert "智能选片" not in message
+
 def test_public_pipeline_error_explains_label_shortage() -> None:
     message = web_app._public_pipeline_error("No more unique candidates available for label: 结尾")
 
@@ -117,7 +125,7 @@ def test_select_task_output_dir_falls_back_to_artifacts(monkeypatch, tmp_path) -
 
     selected = web_app._select_task_output_dir("brand_a")
 
-    assert selected == (artifacts_dir / "brand_a").resolve(strict=False)
+    assert selected == (artifacts_dir / "brand_a" / "outputs").resolve(strict=False)
     assert selected.is_absolute()
     assert selected.exists()
 
@@ -163,9 +171,13 @@ def test_detect_progress_keeps_current_task_edit_plan_at_strategy(monkeypatch, t
         progress=0,
         artifacts_subdir="brand_a",
     )
-    (brand_dir / "manual_segments.json").write_text("{}", encoding="utf-8")
-    (brand_dir / "manual_transcripts.json").write_text("{}", encoding="utf-8")
-    (brand_dir / "edit_plan_newtask.json").write_text("[]", encoding="utf-8")
+    cache_dir = brand_dir / "cache"
+    run_dir = brand_dir / "runs" / "newtask"
+    cache_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True)
+    (cache_dir / "manual_segments.json").write_text("{}", encoding="utf-8")
+    (cache_dir / "manual_transcripts.json").write_text("{}", encoding="utf-8")
+    (run_dir / "edit_plan.json").write_text("[]", encoding="utf-8")
 
     monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
     web_app._detect_progress(task)
@@ -192,10 +204,16 @@ def test_detect_progress_tracks_multiple_variant_outputs(monkeypatch, tmp_path) 
         artifacts_subdir="brand_a",
         variants=2,
     )
-    (brand_dir / "manual_segments.json").write_text("{}", encoding="utf-8")
-    (brand_dir / "manual_transcripts.json").write_text("{}", encoding="utf-8")
-    (brand_dir / "edit_plan_newtask.json").write_text("[]", encoding="utf-8")
-    (brand_dir / "edit_plan_newtask_002.json").write_text("[]", encoding="utf-8")
+    cache_dir = brand_dir / "cache"
+    run_dir = brand_dir / "runs" / "newtask"
+    run_dir_002 = brand_dir / "runs" / "newtask_002"
+    cache_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True)
+    run_dir_002.mkdir(parents=True)
+    (cache_dir / "manual_segments.json").write_text("{}", encoding="utf-8")
+    (cache_dir / "manual_transcripts.json").write_text("{}", encoding="utf-8")
+    (run_dir / "edit_plan.json").write_text("[]", encoding="utf-8")
+    (run_dir_002 / "edit_plan.json").write_text("[]", encoding="utf-8")
     (output_dir / "newtask.mp4").write_bytes(b"out")
 
     monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
@@ -236,7 +254,8 @@ def test_rename_output_renames_matching_edit_plan(monkeypatch, tmp_path) -> None
     brand_output.mkdir(parents=True)
     brand_artifacts.mkdir(parents=True)
     (brand_output / "old.mp4").write_bytes(b"video")
-    (brand_artifacts / "edit_plan_old.json").write_text("[]", encoding="utf-8")
+    (brand_artifacts / "runs" / "old").mkdir(parents=True)
+    (brand_artifacts / "runs" / "old" / "edit_plan.json").write_text("[]", encoding="utf-8")
 
     monkeypatch.setattr(web_app, "OUTPUT_DIR", output_dir)
     monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
@@ -253,8 +272,8 @@ def test_rename_output_renames_matching_edit_plan(monkeypatch, tmp_path) -> None
     assert result == {"ok": True, "new_name": "new.mp4"}
     assert (brand_output / "new.mp4").exists()
     assert not (brand_output / "old.mp4").exists()
-    assert (brand_artifacts / "edit_plan_new.json").exists()
-    assert not (brand_artifacts / "edit_plan_old.json").exists()
+    assert (brand_artifacts / "runs" / "new" / "edit_plan.json").exists()
+    assert not (brand_artifacts / "runs" / "old").exists()
 
 
 def test_upload_xlsx_requires_expected_manual_filename() -> None:
@@ -336,3 +355,110 @@ def test_global_review_criteria_http_route(monkeypatch, tmp_path) -> None:
 
     assert response.status_code == 200
     assert response.json()[0]["id"] == "__default__"
+
+
+def _slice_profile_payload() -> dict:
+    return {
+        "labels": [
+            {
+                "name": "痛点描述",
+                "intent": "找到痛点片段",
+                "positive_criteria": ["有问题描述"],
+                "negative_criteria": ["不要产品展示"],
+                "boundary_rules": {"start": "从痛点开始", "end": "解决方案前结束"},
+                "duration": {"min_seconds": 2, "max_seconds": 8},
+                "max_segments": 2,
+            }
+        ]
+    }
+
+
+def test_auto_slice_profile_result_and_confirm(monkeypatch, tmp_path) -> None:
+    inputs_dir = tmp_path / "inputs"
+    artifacts_dir = tmp_path / "artifacts"
+    output_dir = tmp_path / "output"
+    brand_dir = inputs_dir / "brand_a"
+    brand_dir.mkdir(parents=True)
+    (brand_dir / "1.mp4").write_bytes(b"video")
+    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    monkeypatch.setattr(web_app, "OUTPUT_DIR", output_dir)
+
+    saved_profile = asyncio.run(web_app.save_slice_profile("brand_a", _slice_profile_payload(), current_user="test"))
+    assert saved_profile["labels"][0]["name"] == "痛点描述"
+    assert "max_segments" not in saved_profile["labels"][0]
+    assert (brand_dir / "slice_profile.json").exists()
+
+    result = asyncio.run(
+        web_app.save_auto_slice_result(
+            "brand_a",
+            {
+                "segments": [
+                    {
+                        "video_file": "1.mp4",
+                        "label": "痛点描述",
+                        "start": 1.0,
+                        "end": 4.0,
+                        "confidence": 0.9,
+                        "reason": "matched",
+                    }
+                ]
+            },
+            current_user="test",
+        )
+    )
+    assert result["segments"][0]["label"] == "痛点描述"
+    assert (brand_dir / "切片方案.auto.xlsx").exists()
+
+    confirmed = asyncio.run(web_app.confirm_auto_slice_result("brand_a", {}, current_user="test"))
+    assert confirmed == {"ok": True, "filename": "切片方案.xlsx"}
+    assert (brand_dir / "切片方案.xlsx").exists()
+
+    with pytest.raises(web_app.HTTPException) as exc:
+        asyncio.run(web_app.confirm_auto_slice_result("brand_a", {}, current_user="test"))
+    assert exc.value.status_code == 409
+
+    overwritten = asyncio.run(web_app.confirm_auto_slice_result("brand_a", {"overwrite": True}, current_user="test"))
+    assert overwritten["ok"] is True
+
+
+def test_create_auto_slice_task_uses_independent_runner(monkeypatch, tmp_path) -> None:
+    inputs_dir = tmp_path / "inputs"
+    artifacts_dir = tmp_path / "artifacts"
+    brand_dir = inputs_dir / "brand_a"
+    brand_dir.mkdir(parents=True)
+    (brand_dir / "1.mp4").write_bytes(b"video")
+    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    monkeypatch.setattr(web_app, "OUTPUT_DIR", tmp_path / "output")
+    web_app._write_brand_slice_profile("brand_a", _slice_profile_payload())
+
+    class InstantThread:
+        def __init__(self, target, args=(), daemon=False):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            self.target(*self.args)
+
+    def fake_runner(task):
+        artifact_dir = web_app._auto_slice_artifact_dir(task.brand)
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / "refined_segments.json").write_text("[]", encoding="utf-8")
+        (artifact_dir / "切片方案.auto.xlsx").write_bytes(b"xlsx")
+        (brand_dir / "切片方案.auto.xlsx").write_bytes(b"xlsx")
+        task.status = "done"
+        task.stage = "complete"
+        task.progress = 100
+
+    monkeypatch.setattr(web_app.threading, "Thread", InstantThread)
+    monkeypatch.setattr(web_app, "_run_auto_slice_task", fake_runner)
+    web_app._auto_slice_tasks.clear()
+
+    created = asyncio.run(web_app.create_auto_slice_task("brand_a", current_user="test"))
+    task = asyncio.run(web_app.get_auto_slice_task(created["id"], current_user="test"))
+
+    assert created["status"] == "running"
+    assert task["status"] == "done"
+    assert task["progress"] == 100
+

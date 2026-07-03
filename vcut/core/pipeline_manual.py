@@ -1,4 +1,4 @@
-﻿"""Manual-mode pipeline execution."""
+"""Manual-mode pipeline execution."""
 
 from __future__ import annotations
 
@@ -20,6 +20,14 @@ from vcut.manual.understanding import (
 from vcut.core.pipeline_paths import variant_output_path
 from vcut.stages.strategy import write_edit_plan_json
 from vcut.stages.video_edit import render_video
+
+
+def _artifact_cache_dir(artifacts_dir: Path) -> Path:
+    return artifacts_dir / "cache"
+
+
+def _artifact_run_dir(artifacts_dir: Path, video_stem: str) -> Path:
+    return artifacts_dir / "runs" / video_stem
 
 
 def _plan_signature(plan: list[dict]) -> str:
@@ -110,6 +118,9 @@ def run_manual_pipeline(
     render_video_fn=render_video,
 ) -> None:
     artifacts_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = _artifact_cache_dir(artifacts_dir)
+    base_video_stem = Path(output_video).stem
+    base_run_dir = _artifact_run_dir(artifacts_dir, base_video_stem)
 
     segments = load_manual_segments_from_excel(
         xlsx_path=manual_xlsx,
@@ -121,10 +132,11 @@ def run_manual_pipeline(
         asr_config = dict(config.get("asr", {}))
         transcript_index = build_transcript_index_fn(
             segments=segments,
-            cache_dir=artifacts_dir / "manual_asr",
+            cache_dir=cache_dir / "manual_asr",
             asr_config=asr_config,
         )
-        transcript_index_path = artifacts_dir / "manual_transcripts.json"
+        transcript_index_path = cache_dir / "manual_transcripts.json"
+        transcript_index_path.parent.mkdir(parents=True, exist_ok=True)
         transcript_index_path.write_text(
             json.dumps(transcript_index, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -137,19 +149,19 @@ def run_manual_pipeline(
         logger.info("[manual] running video understanding for %d segments", len(segments))
         visual_index = build_visual_index_fn(
             segments=segments,
-            cache_dir=artifacts_dir / "manual_visual",
+            cache_dir=cache_dir / "manual_visual",
             understanding_config=understanding_config,
         )
         segments = attach_visual_to_segments(segments, visual_index)
         segments = fuse_multimodal_summary(segments)
         # Persist for debugging
-        (artifacts_dir / "manual_visual.json").write_text(
+        (cache_dir / "manual_visual.json").write_text(
             json.dumps(visual_index, ensure_ascii=False, indent=2), encoding="utf-8",
         )
         logger.info("[manual] video understanding complete")
 
     # Single authoritative manual segment artifact for simpler debugging.
-    write_manual_segments_json(segments, artifacts_dir / "manual_segments.json")
+    write_manual_segments_json(segments, cache_dir / "manual_segments.json")
 
     strategy_config = dict(config.get("strategy", {}))
     llm_model_name = str(strategy_config.get("model_name", DEFAULT_MODEL_NAMES["strategy"])).strip() or None
@@ -165,7 +177,7 @@ def run_manual_pipeline(
             "Run with --manual-use-asr-llm."
         )
 
-    signature_history_path = artifacts_dir / "used_plan_signatures.txt"
+    signature_history_path = cache_dir / "used_plan_signatures.txt"
     existing_signatures = _load_signature_history(signature_history_path)
     used_combinations = _parse_used_segment_ids_from_signatures(existing_signatures)
     kept_plans: list[list[dict]] = []
@@ -247,7 +259,7 @@ def run_manual_pipeline(
         logger.info("[manual-dedupe] removed_total=%d", len(removed_logs))
 
     rejected_reviews = [record for record in review_log if record.get("status") == "rejected"]
-    _write_jsonl(artifacts_dir / "rejected_plans.jsonl", rejected_reviews)
+    _write_jsonl(base_run_dir / "rejected_plans.jsonl", rejected_reviews)
 
     if len(kept_plans) < manual_variants:
         raise RuntimeError(
@@ -265,20 +277,24 @@ def run_manual_pipeline(
         # Match plan naming to output video naming convention
         output_for_variant = variant_output_path(output_video, idx + 1)
         video_stem = Path(output_for_variant).stem
-        plan_path = artifacts_dir / f"edit_plan_{video_stem}.json"
+        run_dir = _artifact_run_dir(artifacts_dir, video_stem)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        plan_path = run_dir / "edit_plan.json"
         write_edit_plan_json(plan, plan_path)
         review_record = reviews_by_signature.get(signature)
         if review_record:
-            review_path = artifacts_dir / f"review_{video_stem}.json"
+            review_path = run_dir / "review.json"
             review_path.write_text(
                 json.dumps(review_record, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         if bool(render_config.get("enabled", True)):
+            variant_render_config = dict(render_config)
+            variant_render_config.setdefault("temp_dir", str(run_dir / "render_tmp"))
             render_result = render_video_fn(
                 edit_plan=plan,
                 output_video=output_for_variant,
-                render_config=render_config,
+                render_config=variant_render_config,
             )
             adjusted_plan = render_result.get("adjusted_edit_plan")
             if isinstance(adjusted_plan, list) and adjusted_plan:
