@@ -11,6 +11,13 @@ from fastapi.testclient import TestClient
 
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
 from vcut.web import app as web_app
+from vcut.web import context as web_context
+
+
+def _set_web_context(monkeypatch, **changes):
+    context = web_context.get_context().with_overrides(**changes)
+    monkeypatch.setattr(web_context, "_current_context", context)
+    return context
 
 
 def test_refresh_running_tasks_marks_stale_processless_task_failed(monkeypatch) -> None:
@@ -148,8 +155,8 @@ def test_public_pipeline_error_explains_label_shortage() -> None:
 def test_select_task_output_dir_falls_back_to_artifacts(monkeypatch, tmp_path) -> None:
     output_dir = tmp_path / "output"
     artifacts_dir = tmp_path / "artifacts"
-    monkeypatch.setattr(web_app, "OUTPUT_DIR", output_dir)
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, output_dir=output_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
     monkeypatch.setattr(
         web_app,
         "_is_writable_dir",
@@ -180,7 +187,7 @@ def test_detect_progress_ignores_historical_edit_plan(monkeypatch, tmp_path) -> 
         artifacts_subdir="brand_a",
     )
 
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
     web_app._detect_progress(task)
 
     assert task.stage == "starting"
@@ -212,7 +219,7 @@ def test_detect_progress_keeps_current_task_edit_plan_at_strategy(monkeypatch, t
     (cache_dir / "manual_transcripts.json").write_text("{}", encoding="utf-8")
     (run_dir / "edit_plan.json").write_text("[]", encoding="utf-8")
 
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
     web_app._detect_progress(task)
 
     assert task.stage == "strategy"
@@ -249,7 +256,7 @@ def test_detect_progress_tracks_multiple_variant_outputs(monkeypatch, tmp_path) 
     (run_dir_002 / "edit_plan.json").write_text("[]", encoding="utf-8")
     (output_dir / "newtask.mp4").write_bytes(b"out")
 
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
     web_app._detect_progress(task)
 
     assert task.status == "running"
@@ -274,7 +281,7 @@ def test_find_edit_plan_does_not_fallback_to_latest_unrelated_plan(monkeypatch, 
     brand_dir.mkdir(parents=True)
     (brand_dir / "edit_plan_other.json").write_text('[{"segment_id":"wrong"}]', encoding="utf-8")
 
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
 
     assert web_app._find_edit_plan_for_video("brand_a", "renamed.mp4") is None
 
@@ -290,8 +297,8 @@ def test_rename_output_renames_matching_edit_plan(monkeypatch, tmp_path) -> None
     (brand_artifacts / "runs" / "old").mkdir(parents=True)
     (brand_artifacts / "runs" / "old" / "edit_plan.json").write_text("[]", encoding="utf-8")
 
-    monkeypatch.setattr(web_app, "OUTPUT_DIR", output_dir)
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, output_dir=output_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
 
     result = asyncio.run(
         web_app.rename_output(
@@ -335,7 +342,7 @@ def test_cleanup_brand_artifacts_preserves_audit_records(monkeypatch, tmp_path) 
     for name in files:
         (brand_dir / name).write_text("historical", encoding="utf-8")
 
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
     web_app._cleanup_brand_artifacts("brand_a")
 
     for name in files:
@@ -351,7 +358,7 @@ def test_default_review_criteria_api_returns_chinese_default() -> None:
 
 
 def test_global_review_criteria_presets(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(web_app, "INPUTS_DIR", tmp_path / "inputs")
+    _set_web_context(monkeypatch, inputs_dir=tmp_path / "inputs")
 
     presets = asyncio.run(web_app.list_global_review_criteria(current_user="test"))
     assert presets[0]["id"] == "__default__"
@@ -380,8 +387,8 @@ def test_global_review_criteria_presets(monkeypatch, tmp_path) -> None:
 
 
 def test_global_review_criteria_http_route(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(web_app, "AUTH_ENABLED", False)
-    monkeypatch.setattr(web_app, "INPUTS_DIR", tmp_path / "inputs")
+    _set_web_context(monkeypatch, auth_user="")
+    _set_web_context(monkeypatch, inputs_dir=tmp_path / "inputs")
 
     client = TestClient(web_app.app)
     response = client.get("/api/review/criteria")
@@ -391,10 +398,10 @@ def test_global_review_criteria_http_route(monkeypatch, tmp_path) -> None:
 
 
 def test_web_entry_and_static_modules_smoke(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(web_app, "AUTH_ENABLED", False)
-    monkeypatch.setattr(web_app, "INPUTS_DIR", tmp_path / "inputs")
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", tmp_path / "artifacts")
-    monkeypatch.setattr(web_app, "OUTPUT_DIR", tmp_path / "output")
+    _set_web_context(monkeypatch, auth_user="")
+    _set_web_context(monkeypatch, inputs_dir=tmp_path / "inputs")
+    _set_web_context(monkeypatch, artifacts_dir=tmp_path / "artifacts")
+    _set_web_context(monkeypatch, output_dir=tmp_path / "output")
     client = TestClient(web_app.app)
 
     page = client.get("/")
@@ -415,7 +422,7 @@ def test_web_entry_and_static_modules_smoke(monkeypatch, tmp_path) -> None:
 def test_prompt_presets_keep_existing_wire_and_file_shape(monkeypatch, tmp_path) -> None:
     inputs_dir = tmp_path / "inputs"
     (inputs_dir / "brand_a").mkdir(parents=True)
-    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+    _set_web_context(monkeypatch, inputs_dir=inputs_dir)
 
     created = asyncio.run(
         web_app.create_prompt(
@@ -445,7 +452,7 @@ def test_prompt_presets_keep_existing_wire_and_file_shape(monkeypatch, tmp_path)
 def test_default_slice_profile_has_one_backend_source(monkeypatch, tmp_path) -> None:
     inputs_dir = tmp_path / "inputs"
     (inputs_dir / "brand_a").mkdir(parents=True)
-    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+    _set_web_context(monkeypatch, inputs_dir=inputs_dir)
     web_app._write_brand_slice_profile("brand_a", _slice_profile_payload())
 
     defaults = asyncio.run(web_app.get_slice_profile("brand_a", defaults=True, current_user="test"))
@@ -482,9 +489,9 @@ def test_auto_slice_profile_result_and_confirm(monkeypatch, tmp_path) -> None:
     brand_dir = inputs_dir / "brand_a"
     brand_dir.mkdir(parents=True)
     (brand_dir / "1.mp4").write_bytes(b"video")
-    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
-    monkeypatch.setattr(web_app, "OUTPUT_DIR", output_dir)
+    _set_web_context(monkeypatch, inputs_dir=inputs_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
+    _set_web_context(monkeypatch, output_dir=output_dir)
 
     saved_profile = asyncio.run(web_app.save_slice_profile("brand_a", _slice_profile_payload(), current_user="test"))
     assert saved_profile["labels"][0]["name"] == "痛点描述"
@@ -530,9 +537,9 @@ def test_create_auto_slice_task_uses_independent_runner(monkeypatch, tmp_path) -
     brand_dir = inputs_dir / "brand_a"
     brand_dir.mkdir(parents=True)
     (brand_dir / "1.mp4").write_bytes(b"video")
-    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
-    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", artifacts_dir)
-    monkeypatch.setattr(web_app, "OUTPUT_DIR", tmp_path / "output")
+    _set_web_context(monkeypatch, inputs_dir=inputs_dir)
+    _set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
+    _set_web_context(monkeypatch, output_dir=tmp_path / "output")
     web_app._write_brand_slice_profile("brand_a", _slice_profile_payload())
 
     class InstantThread:

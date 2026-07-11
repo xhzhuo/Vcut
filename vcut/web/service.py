@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -25,6 +23,27 @@ from vcut.auto_slice.profile import DEFAULT_SLICE_PROFILE, normalize_slice_profi
 from vcut.auto_slice.xlsx_writer import write_auto_slice_xlsx
 from vcut.core.pipeline_paths import variant_output_path
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
+from vcut.web.context import get_context
+from vcut.web.errors import public_pipeline_error as _public_pipeline_error
+from vcut.web.paths import (
+    UPLOAD_EXTENSIONS as _UPLOAD_EXTENSIONS,
+    VIDEO_EXTENSIONS as _VIDEO_EXTENSIONS,
+    artifact_cache_dir as _artifact_cache_dir,
+    artifact_outputs_dir as _artifact_outputs_dir,
+    artifact_run_dir as _artifact_run_dir,
+    artifacts_brand_dir as _artifacts_brand_dir,
+    auto_slice_artifact_dir as _auto_slice_artifact_dir,
+    auto_slice_xlsx_path as _auto_slice_xlsx_path,
+    brand_dir as _brand_dir,
+    manual_xlsx_path as _manual_xlsx_path,
+    output_brand_dir as _output_brand_dir,
+    output_search_dirs as _output_search_dirs,
+    slice_profile_path as _slice_profile_path,
+    validate_brand_name as _validate_brand_name,
+    validate_child_name as _validate_child_name,
+    validate_filename as _validate_filename,
+    validate_upload_filename as _validate_upload_filename,
+)
 from vcut.web.presets import JsonPresetStore
 from vcut.web.tasks import (
     AutoSliceTask,
@@ -42,93 +61,11 @@ WEB_DIR = Path(__file__).parent
 # ---------------------------------------------------------------------------
 # Auth configuration
 # ---------------------------------------------------------------------------
-AUTH_USER = os.getenv("VCUT_AUTH_USER", "").strip()
-AUTH_PASSWORD = os.getenv("VCUT_AUTH_PASSWORD", "").strip()
-AUTH_ENABLED = bool(AUTH_USER)
-
-SECRET_KEY = os.getenv("VCUT_SECRET_KEY", "").strip() or secrets.token_hex(32)
-
-_SAFE_NAME_RE = re.compile(r"^[^<>:\"/\\|?*\x00-\x1f]+$")
-_VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
-_UPLOAD_EXTENSIONS = _VIDEO_EXTENSIONS | {".xlsx", ".json"}
-
-
-def _validate_child_name(value: str, *, field: str) -> str:
-    name = str(value or "").strip()
-    if not name:
-        raise HTTPException(status_code=400, detail=f"{field} 不能为空")
-    if name in {".", ".."} or Path(name).name != name or not _SAFE_NAME_RE.match(name):
-        raise HTTPException(status_code=400, detail=f"{field} 含有不支持的字符")
-    return name
-
-
-def _validate_brand_name(value: str) -> str:
-    return _validate_child_name(value, field="品牌名称")
-
-
-def _validate_filename(value: str) -> str:
-    return _validate_child_name(value, field="文件名")
-
-
-def _validate_upload_filename(value: str) -> str:
-    filename = _validate_filename(value)
-    suffix = Path(filename).suffix.lower()
-    if suffix not in _UPLOAD_EXTENSIONS:
-        allowed = ", ".join(sorted(_UPLOAD_EXTENSIONS))
-        raise HTTPException(status_code=400, detail=f"不支持的文件类型，仅支持 {allowed}")
-    if suffix == ".xlsx" and filename not in {"切片方案.xlsx", "切片方案.auto.xlsx"}:
-        raise HTTPException(status_code=400, detail="切片方案文件必须命名为 切片方案.xlsx 或 切片方案.auto.xlsx")
-    if suffix == ".json" and filename != "slice_profile.json":
-        raise HTTPException(status_code=400, detail="切片定义文件必须命名为 slice_profile.json")
-    return filename
-
-
-def _brand_dir(brand: str) -> Path:
-    return INPUTS_DIR / _validate_brand_name(brand)
-
-
-def _artifacts_brand_dir(brand: str) -> Path:
-    return ARTIFACTS_DIR / _validate_brand_name(brand)
-
-
-def _artifact_cache_dir(brand: str) -> Path:
-    return _artifacts_brand_dir(brand) / "cache"
-
-
-def _artifact_run_dir(brand: str, video_stem: str) -> Path:
-    return _artifacts_brand_dir(brand) / "runs" / _validate_child_name(video_stem, field="成品标识")
-
-
-def _artifact_outputs_dir(brand: str) -> Path:
-    return _artifacts_brand_dir(brand) / "outputs"
-
-
-def _auto_slice_artifact_dir(brand: str) -> Path:
-    return _artifacts_brand_dir(brand) / "auto_slice"
-
-
-def _manual_xlsx_path(brand: str) -> Path:
-    return _brand_dir(brand) / "切片方案.xlsx"
-
-
-def _auto_slice_xlsx_path(brand: str) -> Path:
-    return _brand_dir(brand) / "切片方案.auto.xlsx"
-
-
-def _slice_profile_path(brand: str) -> Path:
-    return _brand_dir(brand) / "slice_profile.json"
-
-
-def _output_search_dirs(brand: str) -> list[Path]:
-    return [_output_brand_dir(brand), _artifact_outputs_dir(brand), _artifacts_brand_dir(brand)]
-
-
-def _output_brand_dir(brand: str) -> Path:
-    return OUTPUT_DIR / _validate_brand_name(brand)
+SECRET_KEY = get_context().secret_key
 
 
 def get_current_user(request: Request) -> str:
-    if not AUTH_ENABLED:
+    if not get_context().auth_enabled:
         return "anonymous"
     user = request.session.get("user")
     if not user:
@@ -136,18 +73,11 @@ def get_current_user(request: Request) -> str:
     return user
 
 # ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-INPUTS_DIR = Path(os.getenv("VCUT_INPUTS_DIR", str(Path(__file__).resolve().parents[2] / "inputs")))
-ARTIFACTS_DIR = Path(os.getenv("VCUT_ARTIFACTS_DIR", str(Path(__file__).resolve().parents[2] / "artifacts")))
-OUTPUT_DIR = Path(os.getenv("VCUT_OUTPUT_DIR", str(Path(__file__).resolve().parents[2] / "output")))
-
-# ---------------------------------------------------------------------------
 # Task state
 # ---------------------------------------------------------------------------
-_tasks: dict[str, Task] = {}
-_auto_slice_tasks: dict[str, AutoSliceTask] = {}
-_lock = threading.Lock()
+_tasks = get_context().manual_tasks
+_auto_slice_tasks = get_context().auto_slice_tasks
+_lock = get_context().task_lock
 _STALE_STARTING_SECONDS = 10
 
 
@@ -168,83 +98,6 @@ def _refresh_running_tasks(now: float | None = None) -> None:
     )
 
 
-def _public_pipeline_error(raw_error: str) -> str:
-    """Convert technical pipeline failures into user-facing next steps."""
-    raw = str(raw_error or "").strip()
-    lower = raw.lower()
-
-    label_match = re.search(r"No (?:more )?segments? found for label: ([^\n\r]+)", raw, re.I)
-    if not label_match:
-        label_match = re.search(r"No more unique candidates available for label: ([^\n\r]+)", raw, re.I)
-    if label_match:
-        label = label_match.group(1).strip().strip("`'\"")
-        return f"标签「{label}」可用素材不足。请补充这个标签的素材，或调整标签顺序后重试。"
-
-    if "only generated" in lower and "unique plans" in lower:
-        return "这次没有找到足够的合格片段组合。可以减少生成数量，调整标签顺序，或补充更多素材后重试。"
-
-    if "video understanding api key missing" in lower or "visual frame api key missing" in lower:
-        return "画面扫描没有完成：视觉理解 API Key 未配置。请检查 .env 后重试。"
-
-    if "visual frame api" in lower or "visual scan" in lower:
-        return "画面扫描暂时没有完成。请稍后重试；如果多次失败，请检查视觉模型接口或联系维护人员。"
-
-    if (
-        "urlopen error" in lower
-        or "connectionrefused" in lower
-        or "winerror 10061" in lower
-        or "timed out" in lower
-        or "timeout" in lower
-        or "request failed" in lower
-        or "server error" in lower
-    ):
-        return "智能选片暂时没有完成。请稍后重试；如果多次失败，请联系维护人员。"
-
-    if "unique_src_video" in lower or "different source video" in lower:
-        return "可用素材不足以满足不同来源的要求。可以关闭素材不重复要求，或补充更多来源素材后重试。"
-
-    if (
-        "manual xlsx not found" in lower
-        or "no label columns found" in lower
-        or "missing required column" in lower
-        or "no manual segments parsed" in lower
-        or "invalid time" in lower
-        or "invalid time range" in lower
-    ):
-        return "切片方案文件内容无法用于生成。请确认切片方案已上传，标签列和时间范围填写完整后重试。"
-
-    if (
-        "manual video dir not found" in lower
-        or "source video" in lower
-        or "input video does not exist" in lower
-        or "no clips to concatenate" in lower
-        or "edit plan is empty" in lower
-    ):
-        return "素材文件无法用于生成。请确认素材文件可以正常打开，并且切片方案中的素材名称与上传文件一致。"
-
-    if (
-        "ffmpeg" in lower
-        or "audio extraction" in lower
-        or "concatenate" in lower
-        or "render" in lower
-    ):
-        return "视频片段拼接没有完成。请确认素材文件可以正常打开，然后稍后重试。"
-
-    if "llm 选片失败" in lower or "reviewer rejected" in lower:
-        return "这次没有选出通过检查的片段组合。可以调整剪辑目标、标签顺序，或补充更匹配的素材后重试。"
-
-    if (
-        "api" in lower
-        or "json" in lower
-        or "traceback" in lower
-        or "exception" in lower
-        or "config" in lower
-        or "key" in lower
-        or "token" in lower
-    ):
-        return "智能选片暂时没有完成。请稍后重试；如果多次失败，请联系维护人员。"
-
-    return "生成没有完成。请确认素材文件可以正常打开、切片方案文件已上传，然后稍后重试。"
 
 # ---------------------------------------------------------------------------
 # Progress detection for manual pipeline
@@ -261,7 +114,8 @@ def _detect_progress(task: Task) -> None:
     if task.status != "running":
         return
 
-    base = ARTIFACTS_DIR / task.artifacts_subdir if task.artifacts_subdir else ARTIFACTS_DIR
+    artifacts_dir = get_context().artifacts_dir
+    base = artifacts_dir / task.artifacts_subdir if task.artifacts_subdir else artifacts_dir
     cache = base / "cache"
 
     def _variant_stem(index: int) -> str:
@@ -395,8 +249,9 @@ def _cleanup_brand_artifacts(brand: str) -> None:
 
 def _run_manual_pipeline(task: Task) -> None:
     try:
-        xlsx_path = str(INPUTS_DIR / task.brand / "切片方案.xlsx")
-        video_dir = str(INPUTS_DIR / task.brand)
+        inputs_dir = get_context().inputs_dir
+        xlsx_path = str(inputs_dir / task.brand / "切片方案.xlsx")
+        video_dir = str(inputs_dir / task.brand)
         output_path = str(_select_task_output_dir(task.brand) / f"{task.id}.mp4")
         task.output_file = output_path
 
@@ -428,7 +283,7 @@ def _run_manual_pipeline(task: Task) -> None:
             cmd.extend(["--manual-review-criteria", task.review_criteria.strip()])
 
         env = os.environ.copy()
-        env["VCUT_ARTIFACTS_DIR"] = str(ARTIFACTS_DIR)
+        env["VCUT_ARTIFACTS_DIR"] = str(get_context().artifacts_dir)
 
         logger.info("Starting manual pipeline: %s", " ".join(cmd))
         returncode, output_lines = run_logged_process(
@@ -563,7 +418,7 @@ def _run_auto_slice_task(task: AutoSliceTask) -> None:
             task.brand,
         ]
         env = os.environ.copy()
-        env["VCUT_ARTIFACTS_DIR"] = str(ARTIFACTS_DIR)
+        env["VCUT_ARTIFACTS_DIR"] = str(get_context().artifacts_dir)
         logger.info("Starting auto-slice pipeline: %s", " ".join(cmd))
         returncode, output_lines = run_logged_process(
             task,
@@ -683,9 +538,10 @@ def _dir_size_mb(path: Path) -> float:
 
 
 async def storage_usage(current_user: str = Depends(get_current_user)):
-    inputs_mb = _dir_size_mb(INPUTS_DIR)
-    output_mb = _dir_size_mb(OUTPUT_DIR)
-    artifacts_mb = _dir_size_mb(ARTIFACTS_DIR)
+    context = get_context()
+    inputs_mb = _dir_size_mb(context.inputs_dir)
+    output_mb = _dir_size_mb(context.output_dir)
+    artifacts_mb = _dir_size_mb(context.artifacts_dir)
     return {
         "inputs": {"used_mb": inputs_mb, "limit_mb": INPUTS_LIMIT_GB * 1024},
         "output": {"used_mb": output_mb, "limit_mb": OUTPUT_LIMIT_GB * 1024},
@@ -697,11 +553,12 @@ async def storage_usage(current_user: str = Depends(get_current_user)):
 # API: Brands
 # ---------------------------------------------------------------------------
 async def list_brands(current_user: str = Depends(get_current_user)):
-    if not INPUTS_DIR.exists():
+    inputs_dir = get_context().inputs_dir
+    if not inputs_dir.exists():
         return []
 
     brands = []
-    for d in sorted(INPUTS_DIR.iterdir()):
+    for d in sorted(inputs_dir.iterdir()):
         if not d.is_dir():
             continue
         xlsx = d / "切片方案.xlsx"
@@ -843,7 +700,7 @@ async def confirm_auto_slice_result(brand: str, body: dict, current_user: str = 
 # ---------------------------------------------------------------------------
 async def create_brand(body: dict, current_user: str = Depends(get_current_user)):
     name = _validate_brand_name(body.get("name", ""))
-    brand_dir = INPUTS_DIR / name
+    brand_dir = get_context().inputs_dir / name
     if brand_dir.exists():
         raise HTTPException(status_code=409, detail=f"品牌 '{name}' 已存在")
     brand_dir.mkdir(parents=True, exist_ok=True)
@@ -1083,7 +940,7 @@ def _load_feedback(brand: str, video_name: str) -> dict | None:
     stem = Path(video_name).stem
     for fb_path in [
         _artifact_run_dir(brand, stem) / "feedback.json",
-        ARTIFACTS_DIR / brand / "feedback" / f"{stem}.json",
+        get_context().artifacts_dir / brand / "feedback" / f"{stem}.json",
     ]:
         if not fb_path.exists():
             continue
@@ -1096,7 +953,7 @@ def _load_feedback(brand: str, video_name: str) -> dict | None:
 
 def _load_segment_label_map(brand: str) -> dict[str, str]:
     """Load segment_id -> label mapping from manual_segments.json."""
-    for seg_path in [_artifact_cache_dir(brand) / "manual_segments.json", ARTIFACTS_DIR / brand / "manual_segments.json"]:
+    for seg_path in [_artifact_cache_dir(brand) / "manual_segments.json", get_context().artifacts_dir / brand / "manual_segments.json"]:
         if not seg_path.exists():
             continue
         try:
@@ -1271,11 +1128,12 @@ def _task_dict(task: Task) -> dict[str, Any]:
 # Auth
 # ---------------------------------------------------------------------------
 async def login(body: dict, request: Request):
-    if not AUTH_ENABLED:
+    context = get_context()
+    if not context.auth_enabled:
         return {"ok": True, "user": "anonymous"}
     user = (body.get("user") or body.get("username") or "").strip()
     password = body.get("password", "").strip()
-    if user == AUTH_USER and password == AUTH_PASSWORD:
+    if user == context.auth_user and password == context.auth_password:
         request.session["user"] = user
         return {"ok": True, "user": user}
     raise HTTPException(status_code=401, detail="用户名或密码错误")
@@ -1287,7 +1145,7 @@ async def logout(request: Request):
 
 
 async def auth_status(current_user: str = Depends(get_current_user)):
-    return {"enabled": AUTH_ENABLED, "user": current_user, "logged_in": True}
+    return {"enabled": get_context().auth_enabled, "user": current_user, "logged_in": True}
 
 
 # ---------------------------------------------------------------------------
@@ -1336,7 +1194,7 @@ async def delete_prompt(brand: str, pid: str, current_user: str = Depends(get_cu
 # Review criteria presets
 # ---------------------------------------------------------------------------
 def _review_criteria_path() -> Path:
-    return INPUTS_DIR / "review_criteria.json"
+    return get_context().inputs_dir / "review_criteria.json"
 
 
 def _load_global_review_criteria_presets() -> list[dict]:
