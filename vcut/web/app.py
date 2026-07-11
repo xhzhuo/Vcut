@@ -13,7 +13,6 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +27,14 @@ from vcut.auto_slice.xlsx_writer import write_auto_slice_xlsx
 from vcut.core.pipeline_paths import variant_output_path
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
 from vcut.web.presets import JsonPresetStore
+from vcut.web.tasks import (
+    AutoSliceTask,
+    Task,
+    public_task_dict,
+    reconcile_running_tasks,
+    record_task_failure,
+    run_logged_process,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -140,43 +147,6 @@ OUTPUT_DIR = Path(os.getenv("VCUT_OUTPUT_DIR", str(Path(__file__).resolve().pare
 # ---------------------------------------------------------------------------
 # Task state
 # ---------------------------------------------------------------------------
-@dataclass
-class Task:
-    id: str
-    brand: str
-    created_at: float = field(default_factory=time.time)
-    goal: str = ""
-    status: str = "pending"
-    stage: str = ""
-    progress: int = 0
-    output_file: str = ""
-    error: str = ""
-    internal_error: str = field(default="", repr=False)
-    process_exit_seen_at: float | None = field(default=None, repr=False)
-    labels: list[str] = field(default_factory=list)
-    variants: int = 1
-    artifacts_subdir: str = ""
-    unique_src_video: bool = False
-    use_understanding: bool = False
-    review_criteria: str = ""
-    process: subprocess.Popen | None = field(default=None, repr=False)
-
-
-@dataclass
-class AutoSliceTask:
-    id: str
-    brand: str
-    created_at: float = field(default_factory=time.time)
-    status: str = "pending"
-    stage: str = ""
-    progress: int = 0
-    output_xlsx: str = ""
-    error: str = ""
-    internal_error: str = field(default="", repr=False)
-    process_exit_seen_at: float | None = field(default=None, repr=False)
-    process: subprocess.Popen | None = field(default=None, repr=False)
-
-
 _tasks: dict[str, Task] = {}
 _auto_slice_tasks: dict[str, AutoSliceTask] = {}
 _lock = threading.Lock()
@@ -186,36 +156,18 @@ _STALE_STARTING_SECONDS = 10
 def _refresh_running_tasks(now: float | None = None) -> None:
     """Reconcile stale in-memory running tasks before accepting a new job."""
     current_time = time.time() if now is None else now
-    for task in _tasks.values():
-        if task.status != "running":
-            continue
-        proc = task.process
-        if proc is None:
-            if current_time - task.created_at > _STALE_STARTING_SECONDS:
-                task.status = "failed"
-                task.stage = "interrupted"
-                task.progress = 0
-                task.error = "任务已中断，请重新提交"
-            continue
-        if proc.poll() is None:
-            task.process_exit_seen_at = None
-            continue
-        _detect_progress(task)
-        if task.status != "running":
-            continue
-        if task.process_exit_seen_at is None:
-            task.process_exit_seen_at = current_time
-            continue
-        if current_time - task.process_exit_seen_at < _STALE_STARTING_SECONDS:
-            continue
-        if proc.returncode == 0:
-            task.status = "done"
-            task.stage = "complete"
-            task.progress = 100
-        else:
-            task.status = "failed"
-            task.stage = "interrupted"
-            task.error = "生成没有完成，请重新提交"
+    reconcile_running_tasks(
+        _tasks.values(),
+        detect_progress=lambda task: _detect_progress(task),  # type: ignore[arg-type]
+        current_time=current_time,
+        stale_seconds=_STALE_STARTING_SECONDS,
+    )
+    reconcile_running_tasks(
+        _auto_slice_tasks.values(),
+        detect_progress=lambda task: _detect_auto_slice_progress(task),  # type: ignore[arg-type]
+        current_time=current_time,
+        stale_seconds=_STALE_STARTING_SECONDS,
+    )
 
 
 def _public_pipeline_error(raw_error: str) -> str:
@@ -481,40 +433,25 @@ def _run_manual_pipeline(task: Task) -> None:
         env["VCUT_ARTIFACTS_DIR"] = str(ARTIFACTS_DIR)
 
         logger.info("Starting manual pipeline: %s", " ".join(cmd))
-        proc = subprocess.Popen(
+        returncode, output_lines = run_logged_process(
+            task,
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
             env=env,
             cwd=str(Path(__file__).resolve().parents[2]),
+            log_prefix="pipeline",
+            logger=logger,
         )
-        task.process = proc
-        task.process_exit_seen_at = None
-
-        output_lines: list[str] = []
-        for line in proc.stdout:  # type: ignore[union-attr]
-            line = line.strip()
-            if line:
-                logger.info("[pipeline] %s", line)
-                output_lines.append(line)
-                if len(output_lines) > 80:
-                    output_lines.pop(0)
-
-        proc.wait()
 
         # If user aborted, don't overwrite the status
         if task.status == "aborted":
             return
 
-        if proc.returncode != 0:
-            task.status = "failed"
+        if returncode != 0:
             tail = "\n".join(output_lines[-30:]) if output_lines else "(no output)"
-            raw_error = f"Pipeline exited with code {proc.returncode}\n\n--- last output ---\n{tail}"
-            task.internal_error = raw_error
+            raw_error = f"Pipeline exited with code {returncode}\n\n--- last output ---\n{tail}"
             _write_auto_slice_error_log(task, raw_error)
-            task.error = _public_pipeline_error(raw_error)
-            logger.error("Pipeline failed (exit %d): %s", proc.returncode, tail)
+            record_task_failure(task, raw_error, _public_pipeline_error(raw_error))
+            logger.error("Pipeline failed (exit %d): %s", returncode, tail)
         else:
             # Find actual output file (pipeline may have redirected the path)
             actual = _find_output_video(task)
@@ -530,10 +467,8 @@ def _run_manual_pipeline(task: Task) -> None:
         if task.status == "aborted":
             return
         logger.exception("Pipeline failed")
-        task.status = "failed"
         raw_error = str(exc)
-        task.internal_error = raw_error
-        task.error = _public_pipeline_error(raw_error)
+        record_task_failure(task, raw_error, _public_pipeline_error(raw_error))
     finally:
         task.process = None
 
@@ -608,15 +543,7 @@ def _write_auto_slice_error_log(task: AutoSliceTask, raw_error: str) -> None:
         logger.exception("Failed to write auto-slice error log")
 
 def _auto_slice_task_dict(task: AutoSliceTask) -> dict[str, Any]:
-    return {
-        "id": task.id,
-        "brand": task.brand,
-        "status": task.status,
-        "stage": task.stage,
-        "progress": task.progress,
-        "output_xlsx": task.output_xlsx,
-        "error": task.error,
-    }
+    return public_task_dict(task, output_xlsx=task.output_xlsx)
 
 
 def _run_auto_slice_task(task: AutoSliceTask) -> None:
@@ -640,39 +567,26 @@ def _run_auto_slice_task(task: AutoSliceTask) -> None:
         env = os.environ.copy()
         env["VCUT_ARTIFACTS_DIR"] = str(ARTIFACTS_DIR)
         logger.info("Starting auto-slice pipeline: %s", " ".join(cmd))
-        proc = subprocess.Popen(
+        returncode, output_lines = run_logged_process(
+            task,
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
             env=env,
             cwd=str(Path(__file__).resolve().parents[2]),
+            log_prefix="auto-slice",
+            logger=logger,
         )
-        task.process = proc
-        task.process_exit_seen_at = None
-        output_lines: list[str] = []
-        for line in proc.stdout:  # type: ignore[union-attr]
-            line = line.strip()
-            if line:
-                logger.info("[auto-slice] %s", line)
-                output_lines.append(line)
-                if len(output_lines) > 80:
-                    output_lines.pop(0)
-        proc.wait()
         if task.status == "aborted":
             return
-        if proc.returncode != 0:
+        if returncode != 0:
             _detect_auto_slice_progress(task)
-            task.status = "failed"
             if not task.stage or task.stage == "starting":
                 task.stage = "failed"
                 task.progress = max(task.progress, 5)
             tail = "\n".join(output_lines[-30:]) if output_lines else "(no output)"
-            raw_error = f"Auto-slice exited with code {proc.returncode}\n\n--- last output ---\n{tail}"
-            task.internal_error = raw_error
+            raw_error = f"Auto-slice exited with code {returncode}\n\n--- last output ---\n{tail}"
             _write_auto_slice_error_log(task, raw_error)
-            task.error = _public_pipeline_error(raw_error)
-            logger.error("Auto-slice failed (exit %d): %s", proc.returncode, tail)
+            record_task_failure(task, raw_error, _public_pipeline_error(raw_error))
+            logger.error("Auto-slice failed (exit %d): %s", returncode, tail)
             return
         _detect_auto_slice_progress(task)
         if task.status != "done":
@@ -684,13 +598,11 @@ def _run_auto_slice_task(task: AutoSliceTask) -> None:
             return
         logger.exception("Auto-slice failed")
         _detect_auto_slice_progress(task)
-        task.status = "failed"
         if not task.stage or task.stage == "starting":
             task.stage = "failed"
             task.progress = max(task.progress, 5)
-        task.internal_error = str(exc)
         _write_auto_slice_error_log(task, str(exc))
-        task.error = _public_pipeline_error(str(exc))
+        record_task_failure(task, str(exc), _public_pipeline_error(str(exc)))
     finally:
         task.process = None
 
@@ -1373,21 +1285,16 @@ async def index():
 
 
 def _task_dict(task: Task) -> dict[str, Any]:
-    return {
-        "id": task.id,
-        "brand": task.brand,
-        "status": task.status,
-        "stage": task.stage,
-        "progress": task.progress,
-        "goal": task.goal,
-        "labels": task.labels,
-        "variants": task.variants,
-        "outputs": _task_outputs(task),
-        "error": task.error,
-        "unique_src_video": task.unique_src_video,
-        "use_understanding": task.use_understanding,
-        "review_criteria": task.review_criteria,
-    }
+    return public_task_dict(
+        task,
+        goal=task.goal,
+        labels=task.labels,
+        variants=task.variants,
+        outputs=_task_outputs(task),
+        unique_src_video=task.unique_src_video,
+        use_understanding=task.use_understanding,
+        review_criteria=task.review_criteria,
+    )
 
 
 # ---------------------------------------------------------------------------

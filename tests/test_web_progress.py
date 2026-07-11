@@ -90,6 +90,38 @@ def test_get_task_refreshes_stale_processless_task(monkeypatch) -> None:
         web_app._tasks.pop(task.id, None)
 
 
+def test_refresh_running_tasks_reconciles_auto_slice_registry() -> None:
+    task = web_app.AutoSliceTask(
+        id="stale_auto",
+        brand="brand_a",
+        created_at=0,
+        status="running",
+        stage="starting",
+    )
+    web_app._auto_slice_tasks[task.id] = task
+    try:
+        web_app._refresh_running_tasks(now=web_app._STALE_STARTING_SECONDS + 1)
+        assert task.status == "failed"
+        assert task.stage == "interrupted"
+        assert task.error == "任务已中断，请重新提交"
+    finally:
+        web_app._auto_slice_tasks.pop(task.id, None)
+
+
+def test_abort_running_manual_task_keeps_public_status() -> None:
+    task = web_app.Task(id="abort_me", brand="brand_a", status="running")
+    web_app._tasks[task.id] = task
+    try:
+        result = asyncio.run(web_app.abort_task(task.id, current_user="test"))
+        payload = web_app._task_dict(task)
+        assert result == {"ok": True, "status": "aborted"}
+        assert payload["status"] == "aborted"
+        assert payload["stage"] == "aborted"
+        assert payload["error"] == "用户中止"
+    finally:
+        web_app._tasks.pop(task.id, None)
+
+
 def test_public_pipeline_error_hides_technical_details() -> None:
     message = web_app._public_pipeline_error("OpenAI API request failed: <urlopen error [WinError 10061]>")
 
