@@ -390,6 +390,28 @@ def test_global_review_criteria_http_route(monkeypatch, tmp_path) -> None:
     assert response.json()[0]["id"] == "__default__"
 
 
+def test_web_entry_and_static_modules_smoke(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(web_app, "AUTH_ENABLED", False)
+    monkeypatch.setattr(web_app, "INPUTS_DIR", tmp_path / "inputs")
+    monkeypatch.setattr(web_app, "ARTIFACTS_DIR", tmp_path / "artifacts")
+    monkeypatch.setattr(web_app, "OUTPUT_DIR", tmp_path / "output")
+    client = TestClient(web_app.app)
+
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "VCut - AI 视频剪辑" in page.text
+    assert "<style>" not in page.text
+    assert "<script>" not in page.text
+
+    for asset in ("app.css", "core.js", "manual.js", "auto-slice.js", "manage.js", "outputs.js"):
+        response = client.get(f"/static/{asset}")
+        assert response.status_code == 200
+        assert response.content
+
+    assert client.get("/api/auth/status").json()["logged_in"] is True
+    assert client.get("/api/brands").status_code == 200
+
+
 def test_prompt_presets_keep_existing_wire_and_file_shape(monkeypatch, tmp_path) -> None:
     inputs_dir = tmp_path / "inputs"
     (inputs_dir / "brand_a").mkdir(parents=True)
@@ -431,9 +453,10 @@ def test_default_slice_profile_has_one_backend_source(monkeypatch, tmp_path) -> 
 
     assert [label["name"] for label in defaults["labels"]] == ["痛点描述", "产品展示", "结尾 CTA"]
     assert len(custom["labels"]) == 1
-    html = (Path(web_app.__file__).parent / "index.html").read_text(encoding="utf-8")
-    assert "DEFAULT_SLICE_LABELS" not in html
-    assert "?defaults=true" in html
+    static_dir = Path(web_app.__file__).parent / "static"
+    scripts = "\n".join(path.read_text(encoding="utf-8") for path in static_dir.glob("*.js"))
+    assert "DEFAULT_SLICE_LABELS" not in scripts
+    assert "?defaults=true" in scripts
 
 
 def _slice_profile_payload() -> dict:
