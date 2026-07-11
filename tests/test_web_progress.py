@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -355,6 +356,52 @@ def test_global_review_criteria_http_route(monkeypatch, tmp_path) -> None:
 
     assert response.status_code == 200
     assert response.json()[0]["id"] == "__default__"
+
+
+def test_prompt_presets_keep_existing_wire_and_file_shape(monkeypatch, tmp_path) -> None:
+    inputs_dir = tmp_path / "inputs"
+    (inputs_dir / "brand_a").mkdir(parents=True)
+    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+
+    created = asyncio.run(
+        web_app.create_prompt(
+            "brand_a",
+            {"name": "春节广告", "content": "生成春节广告混剪"},
+            current_user="test",
+        )
+    )
+    assert set(created) == {"id", "name", "content"}
+
+    updated = asyncio.run(
+        web_app.update_prompt(
+            "brand_a",
+            created["id"],
+            {"content": "生成春节品牌广告混剪"},
+            current_user="test",
+        )
+    )
+    assert updated["name"] == "春节广告"
+    assert updated["content"] == "生成春节品牌广告混剪"
+    assert web_app._load_prompts("brand_a") == [updated]
+
+    asyncio.run(web_app.delete_prompt("brand_a", created["id"], current_user="test"))
+    assert web_app._load_prompts("brand_a") == []
+
+
+def test_default_slice_profile_has_one_backend_source(monkeypatch, tmp_path) -> None:
+    inputs_dir = tmp_path / "inputs"
+    (inputs_dir / "brand_a").mkdir(parents=True)
+    monkeypatch.setattr(web_app, "INPUTS_DIR", inputs_dir)
+    web_app._write_brand_slice_profile("brand_a", _slice_profile_payload())
+
+    defaults = asyncio.run(web_app.get_slice_profile("brand_a", defaults=True, current_user="test"))
+    custom = asyncio.run(web_app.get_slice_profile("brand_a", defaults=False, current_user="test"))
+
+    assert [label["name"] for label in defaults["labels"]] == ["痛点描述", "产品展示", "结尾 CTA"]
+    assert len(custom["labels"]) == 1
+    html = (Path(web_app.__file__).parent / "index.html").read_text(encoding="utf-8")
+    assert "DEFAULT_SLICE_LABELS" not in html
+    assert "?defaults=true" in html
 
 
 def _slice_profile_payload() -> dict:

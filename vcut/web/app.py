@@ -27,6 +27,7 @@ from vcut.auto_slice.profile import DEFAULT_SLICE_PROFILE, normalize_slice_profi
 from vcut.auto_slice.xlsx_writer import write_auto_slice_xlsx
 from vcut.core.pipeline_paths import variant_output_path
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
+from vcut.web.presets import JsonPresetStore
 
 logger = logging.getLogger(__name__)
 
@@ -849,10 +850,12 @@ async def read_brand_xlsx(brand: str, current_user: str = Depends(get_current_us
 # API: Auto-slice profiles, tasks, and results
 # ---------------------------------------------------------------------------
 @app.get("/api/brands/{brand}/slice-profile")
-async def get_slice_profile(brand: str, current_user: str = Depends(get_current_user)):
+async def get_slice_profile(brand: str, defaults: bool = False, current_user: str = Depends(get_current_user)):
     brand = _validate_brand_name(brand)
     if not _brand_dir(brand).exists():
         raise HTTPException(status_code=404, detail="品牌不存在")
+    if defaults:
+        return normalize_slice_profile(DEFAULT_SLICE_PROFILE)
     return _load_brand_slice_profile(brand)
 
 
@@ -1417,19 +1420,11 @@ async def auth_status(current_user: str = Depends(get_current_user)):
 # Prompts
 # ---------------------------------------------------------------------------
 def _load_prompts(brand: str) -> list[dict]:
-    path = _brand_dir(brand) / "prompts.json"
-    if not path.exists():
-        return []
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
+    return JsonPresetStore(_brand_dir(brand) / "prompts.json").load()
 
 
 def _save_prompts(brand: str, prompts: list[dict]) -> None:
-    path = _brand_dir(brand) / "prompts.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(prompts, ensure_ascii=False, indent=2), encoding="utf-8")
+    JsonPresetStore(_brand_dir(brand) / "prompts.json").save(prompts)
 
 
 @app.get("/api/brands/{brand}/prompts")
@@ -1445,32 +1440,25 @@ async def create_prompt(brand: str, body: dict, current_user: str = Depends(get_
     content = body.get("content", "").strip()
     if not name or not content:
         raise HTTPException(status_code=400, detail="名称和内容不能为空")
-    prompts = _load_prompts(brand)
-    pid = uuid.uuid4().hex[:8]
-    prompts.append({"id": pid, "name": name, "content": content})
-    _save_prompts(brand, prompts)
-    return {"id": pid, "name": name, "content": content}
+    return JsonPresetStore(_brand_dir(brand) / "prompts.json").create(name, content)
 
 
 @app.put("/api/brands/{brand}/prompts/{pid}")
 async def update_prompt(brand: str, pid: str, body: dict, current_user: str = Depends(get_current_user)):
     brand = _validate_brand_name(brand)
-    prompts = _load_prompts(brand)
-    for p in prompts:
-        if p["id"] == pid:
-            p["name"] = body.get("name", p["name"]).strip()
-            p["content"] = body.get("content", p["content"]).strip()
-            _save_prompts(brand, prompts)
-            return p
+    store = JsonPresetStore(_brand_dir(brand) / "prompts.json")
+    current = next((item for item in store.load() if item.get("id") == pid), None)
+    if current is not None:
+        name = str(body.get("name", current.get("name", ""))).strip()
+        content = str(body.get("content", current.get("content", ""))).strip()
+        return store.update(pid, name=name, content=content)
     raise HTTPException(status_code=404, detail="Prompt 不存在")
 
 
 @app.delete("/api/brands/{brand}/prompts/{pid}")
 async def delete_prompt(brand: str, pid: str, current_user: str = Depends(get_current_user)):
     brand = _validate_brand_name(brand)
-    prompts = _load_prompts(brand)
-    prompts = [p for p in prompts if p["id"] != pid]
-    _save_prompts(brand, prompts)
+    JsonPresetStore(_brand_dir(brand) / "prompts.json").delete(pid)
     return {"ok": True}
 
 
@@ -1482,22 +1470,11 @@ def _review_criteria_path() -> Path:
 
 
 def _load_global_review_criteria_presets() -> list[dict]:
-    path = _review_criteria_path()
-    if not path.exists():
-        return []
-    try:
-        presets = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
-    if not isinstance(presets, list):
-        return []
-    return [item for item in presets if isinstance(item, dict)]
+    return JsonPresetStore(_review_criteria_path()).load()
 
 
 def _save_global_review_criteria_presets(presets: list[dict]) -> None:
-    path = _review_criteria_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(presets, ensure_ascii=False, indent=2), encoding="utf-8")
+    JsonPresetStore(_review_criteria_path()).save(presets)
 
 
 def _review_criteria_response() -> list[dict]:
@@ -1527,27 +1504,21 @@ async def create_review_criteria(body: dict, current_user: str = Depends(get_cur
     content = str(body.get("content", "")).strip()
     if not name or not content:
         raise HTTPException(status_code=400, detail="名称和内容不能为空")
-    presets = _load_global_review_criteria_presets()
-    pid = uuid.uuid4().hex[:8]
-    preset = {"id": pid, "name": name, "content": content}
-    presets.append(preset)
-    _save_global_review_criteria_presets(presets)
-    return preset
+    return JsonPresetStore(_review_criteria_path()).create(name, content)
 
 
 @app.put("/api/review/criteria/{pid}")
 async def update_review_criteria(pid: str, body: dict, current_user: str = Depends(get_current_user)):
     if pid == "__default__":
         raise HTTPException(status_code=400, detail="默认 Review 标准不能修改")
-    presets = _load_global_review_criteria_presets()
-    for preset in presets:
-        if preset.get("id") == pid:
-            preset["name"] = str(body.get("name", preset.get("name", ""))).strip()
-            preset["content"] = str(body.get("content", preset.get("content", ""))).strip()
-            if not preset["name"] or not preset["content"]:
-                raise HTTPException(status_code=400, detail="名称和内容不能为空")
-            _save_global_review_criteria_presets(presets)
-            return preset
+    store = JsonPresetStore(_review_criteria_path())
+    current = next((item for item in store.load() if item.get("id") == pid), None)
+    if current is not None:
+        name = str(body.get("name", current.get("name", ""))).strip()
+        content = str(body.get("content", current.get("content", ""))).strip()
+        if not name or not content:
+            raise HTTPException(status_code=400, detail="名称和内容不能为空")
+        return store.update(pid, name=name, content=content)
     raise HTTPException(status_code=404, detail="Review 标准不存在")
 
 
@@ -1555,8 +1526,7 @@ async def update_review_criteria(pid: str, body: dict, current_user: str = Depen
 async def delete_review_criteria(pid: str, current_user: str = Depends(get_current_user)):
     if pid == "__default__":
         raise HTTPException(status_code=400, detail="默认 Review 标准不能删除")
-    presets = [p for p in _load_global_review_criteria_presets() if p.get("id") != pid]
-    _save_global_review_criteria_presets(presets)
+    JsonPresetStore(_review_criteria_path()).delete(pid)
     return {"ok": True}
 
 

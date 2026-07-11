@@ -764,6 +764,7 @@ let expandedBrand = null;
 let pollFailureCount = 0;
 let autoSliceBrand = null;
 let autoSliceProfile = { labels: [] };
+let defaultSliceProfile = null;
 let autoSliceTaskId = null;
 let autoSlicePollTimer = null;
 let autoSliceSegments = [];
@@ -1120,33 +1121,6 @@ function resetUI() {
 }
 
 // ==================== AUTO SLICE PAGE ====================
-const DEFAULT_SLICE_LABELS = [
-  {
-    name: '痛点描述',
-    intent: '找到用户描述问题、困扰、麻烦或需求的片段，适合作为广告开头。',
-    positive_criteria: ['出现明确问题、困扰、抱怨、需求或使用前状态。'],
-    negative_criteria: ['不要包含产品解决方案、购买引导或纯品牌露出。'],
-    boundary_rules: { start: '从痛点句或问题场景开始。', end: '在进入解决方案、产品展示或 CTA 前结束。' },
-    duration: { min_seconds: 2, max_seconds: 8 }
-  },
-  {
-    name: '产品展示',
-    intent: '找到清晰展示产品、使用动作、卖点或效果的片段。',
-    positive_criteria: ['产品或关键使用动作清楚可见。'],
-    negative_criteria: ['不要选择纯铺垫、纯情绪或与产品无关的空镜。'],
-    boundary_rules: { start: '从产品或使用动作开始可辨认的位置切入。', end: '在产品展示或卖点表达完成后结束。' },
-    duration: { min_seconds: 2, max_seconds: 10 }
-  },
-  {
-    name: '结尾 CTA',
-    intent: '找到品牌收束、行动号召、情绪落点或口号片段。',
-    positive_criteria: ['有明确收束感，适合作为成片结尾。'],
-    negative_criteria: ['不要带入下一场景的开头帧或新的无关话题。'],
-    boundary_rules: { start: '从收束句、品牌露出或情绪落点开始。', end: '在结尾动作完成处结束，不带入下一场景。' },
-    duration: { min_seconds: 2, max_seconds: 8 }
-  }
-];
-
 async function loadAutoSliceBrands() {
   const grid = document.getElementById('auto-slice-brand-grid');
   const empty = document.getElementById('auto-slice-no-brands');
@@ -1181,15 +1155,21 @@ async function selectAutoSliceBrand(name, cardEl = null) {
   document.getElementById('auto-slice-summary').innerHTML = `<strong>品牌：</strong>${escapeHtml(name)}<br><strong>状态：</strong>可生成或复核自动切片方案`;
   document.getElementById('auto-slice-progress-panel').classList.remove('active');
   try {
-    const resp = await fetch(`/api/brands/${encodeURIComponent(name)}/slice-profile`);
-    if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '读取失败'); }
-    autoSliceProfile = await resp.json();
+    const profileUrl = `/api/brands/${encodeURIComponent(name)}/slice-profile`;
+    const [profileResp, defaultsResp] = await Promise.all([
+      fetch(profileUrl),
+      fetch(`${profileUrl}?defaults=true`)
+    ]);
+    if (!profileResp.ok || !defaultsResp.ok) throw new Error('切片定义读取失败');
+    autoSliceProfile = await profileResp.json();
+    defaultSliceProfile = await defaultsResp.json();
     renderSliceProfileForm();
     await loadAutoSliceResult(false);
   } catch (e) {
-    autoSliceProfile = { labels: DEFAULT_SLICE_LABELS.map(x => JSON.parse(JSON.stringify(x))) };
+    autoSliceProfile = { labels: [] };
+    defaultSliceProfile = null;
     renderSliceProfileForm();
-    showToast('已载入默认切片模板', 'error');
+    showToast('切片定义读取失败，请重试', 'error');
   }
 }
 
@@ -1206,7 +1186,11 @@ function resetAutoSlicePage() {
 }
 
 function addDefaultSliceLabels() {
-  autoSliceProfile = { labels: DEFAULT_SLICE_LABELS.map(x => JSON.parse(JSON.stringify(x))) };
+  if (!defaultSliceProfile) {
+    showToast('默认切片模板尚未载入，请重新选择品牌', 'error');
+    return;
+  }
+  autoSliceProfile = JSON.parse(JSON.stringify(defaultSliceProfile));
   renderSliceProfileForm();
 }
 
