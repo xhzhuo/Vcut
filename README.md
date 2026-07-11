@@ -1,167 +1,81 @@
-# VCut MVP (Multi-Video Asset Pool + Edit Plan)
+# VCut
 
-This repository provides a local-first MVP for multi-video preprocessing, structured edit-plan generation, and basic FFmpeg auto rendering.
+VCut 是一个基于 Python 3.11+ 的本地优先广告混剪初稿生成器。系统支持两条互补流程：
 
-## Current Capabilities
+- **自动切片**：分析品牌视频并生成可人工复核的 `切片方案.auto.xlsx`。
+- **手动成片**：读取确认后的 `切片方案.xlsx`，选择片段并使用 FFmpeg 生成一个或多个广告混剪版本。
 
-- Multi-video input (`--input-video` repeatable and `--input-dir` scan)
-- Stable hash-based `video_id`
-- Fixed ASR path (Doubao Flash API)
-- Transcript artifacts (`transcript.json`, `transcript.srt`)
-- Scene detection + keyframe extraction
-- Transcript/shot alignment into unified asset pool
-- Visual description injection
-- Multi-video aggregate outputs:
-  - `asset_pool.json`
-  - `asset_pool.jsonl`
-  - `catalog.json`
-- Structured edit plan generation (`edit_plan.json`) via OpenAI-compatible strategy API
-- FFmpeg MVP rendering from `edit_plan.json`:
-  - cut each plan segment from `src_video`
-  - concat clips into final `output_video`
-- Per-video metadata cache to skip unchanged preprocessing
+自动切片不会直接覆盖正式方案或触发成片。用户在 Web 中复核并确认后，manual 流程才会读取正式方案。
 
-Still intentionally not enabled:
-- Advanced transitions/subtitles/reflexion/RAG
-- Web/database/Docker/frontend
-
-## Run
+## 安装与测试
 
 ```bash
 python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m pytest -q tests
 ```
 
-### Basic
+运行时还需要 FFmpeg。仓库内置版本会被优先发现，也可以使用系统 PATH 中的 FFmpeg。
+
+## 自动切片
+
+准备包含视频的目录和一个 `slice_profile.json`：
 
 ```bash
-python main.py --input-video input.mp4 --output-video output.mp4
+python main.py --auto-slice-dir ./inputs/品牌名 --slice-profile ./inputs/品牌名/slice_profile.json --auto-slice-output ./inputs/品牌名/切片方案.auto.xlsx --group-name 品牌名
 ```
 
-### Multi-video
+自动切片流程综合使用 ASR、通用视觉扫描、镜头边界和标签匹配。输出需要人工复核；Web 中确认后会复制为正式的 `切片方案.xlsx`。
+
+## 手动成片
 
 ```bash
-python main.py --input-video a.mp4 --input-video b.mp4 --output-video out.mp4
-python main.py --input-dir clips --output-video out.mp4
+python main.py --manual-xlsx ./inputs/品牌名/切片方案.xlsx --manual-video-dir ./inputs/品牌名 --labels 痛点描述 产品展示 结尾CTA --manual-use-asr-llm --manual-use-understanding --manual-variants 1 --manual-goal "生成一条主题一致、产品露出自然的广告混剪初稿" --output-video ./output/品牌名/result.mp4
 ```
 
-### Edit-plan goal controls
+常用可选参数：
+
+- `--manual-unique-src-video`：不同标签使用不同来源视频。
+- `--manual-max-duration`：限制单个版本总时长。
+- `--manual-review-criteria`：覆盖本次任务的审核标准。
+- `--config`：加载 YAML 或 JSON 配置。
+
+## Web
 
 ```bash
-python main.py --input-video a.mp4 --input-video b.mp4 --goal "Create a 15-second product montage" --target-duration 15 --style general --output-video out.mp4
+uvicorn vcut.web.app:app --host 0.0.0.0 --port 8080
 ```
 
-### Full pipeline (plan + render)
+Web 提供品牌素材管理、自动切片定义与复核、manual 成片任务、提示词、审核规则和成品管理。默认目录可通过环境变量覆盖：
 
-```bash
-python main.py --input-video a.mp4 --input-video b.mp4 --goal "Create a 15-second product montage" --output-video out.mp4
+- `VCUT_INPUTS_DIR`
+- `VCUT_ARTIFACTS_DIR`
+- `VCUT_OUTPUT_DIR`
+
+认证可通过 `VCUT_AUTH_USER`、`VCUT_AUTH_PASSWORD` 和 `VCUT_SECRET_KEY` 配置。
+
+## 外部服务
+
+- 豆包 Flash ASR：`DOUBAO_ASR_API_KEY`、`DOUBAO_ASR_RESOURCE_ID`、`DOUBAO_ASR_APP_ID`
+- MiMo 视觉理解与策略：`MIMO_API_KEY`
+
+API、模型和阶段级参数可以通过配置文件覆盖。顶层 `apis`、`models` 会同步到对应阶段，明确的阶段级配置优先。
+
+## 制品结构
+
+```text
+artifacts/<brand>/
+  cache/                 # 可跨任务复用的 ASR、视觉和片段缓存
+  auto_slice/            # 自动切片中间结果、日志和方案
+  runs/<output_stem>/    # 单次成片的 edit_plan、review、拒绝记录等
+
+output/<brand>/          # Web/CLI 成片（显式自定义路径除外）
 ```
 
-When rerunning unchanged inputs, cache is reused.
+系统继续兼容旧的扁平制品路径。
 
-## Unified API And Model Config
+## 当前边界
 
-If you want to adjust models and API connection settings in one place, prefer editing these two top-level blocks:
-
-```yaml
-apis:
-  asr:
-    api_key_env: DOUBAO_ASR_API_KEY
-    resource_id_env: DOUBAO_ASR_RESOURCE_ID
-    app_id_env: DOUBAO_ASR_APP_ID
-    endpoint: https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash
-  understanding:
-    api_key_env: OPENAI_API_KEY
-    endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
-  strategy:
-    api_key_env: OPENAI_API_KEY
-    endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
-
-models:
-  asr: bigmodel
-  understanding: doubao-1-5-vision-pro-32k-250115
-  strategy: deepseek-v3-2-251201
-```
-
-These unified blocks will automatically sync to:
-- `asr.doubao.api_key_env`
-- `asr.doubao.resource_id_env`
-- `asr.doubao.app_id_env`
-- `asr.doubao.endpoint`
-- `understanding.api_key_env`
-- `understanding.endpoint`
-- `strategy.api_key_env`
-- `strategy.endpoint`
-- `asr.model_name`
-- `asr.doubao.model_name`
-- `understanding.model_name`
-- `strategy.model_name`
-
-Compatibility rules:
-- If you explicitly set a section-level API field such as `understanding.endpoint`, that explicit value overrides the top-level `apis` block for that section.
-- If you explicitly set a section-level model such as `understanding.model_name`, that explicit value overrides the top-level `models` block for that section.
-
-## Doubao Flash ASR Notes
-
-- Default endpoint: `https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash`
-- Default API key env var: `DOUBAO_ASR_API_KEY`
-- Optional resource id env override: `DOUBAO_ASR_RESOURCE_ID`
-- Default resource id: `volc.bigasr.auc_turbo`
-- Default mode: base64 audio payload (`audio.data`)
-
-## Doubao Vision Notes
-
-Doubao visual understanding (for keyframes) uses OpenAI-compatible Chat Completions API:
-
-```yaml
-apis:
-  understanding:
-    api_key_env: OPENAI_API_KEY
-    endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
-models:
-  understanding: doubao-1-5-vision-pro-32k-250115
-understanding:
-  timeout: 60
-  use_local_file_data_url: true
-  image_detail: low
-  local_image_max_side: 768
-  local_image_jpeg_quality: 60
-  prompt_template: ""
-```
-
-Notes:
-- `OPENAI_API_KEY` can be set to your Ark key (shared by understanding and strategy calls).
-- Local keyframe images are compressed before `data:image/...;base64,...` transport.
-
-## Artifacts
-
-Per input folder group (for example `inputs/百事可乐` -> `artifacts/百事可乐/`):
-- `artifacts/<group>/videos/<video_id>/transcript.json`
-- `artifacts/<group>/videos/<video_id>/transcript.srt`
-- `artifacts/<group>/videos/<video_id>/shots.json`
-- `artifacts/<group>/videos/<video_id>/keyframes/*.jpg`
-- `artifacts/<group>/videos/<video_id>/asset_pool.json`
-- `artifacts/<group>/videos/<video_id>/metadata.json`
-- `artifacts/<group>/asset_pool.json`
-- `artifacts/<group>/asset_pool.jsonl`
-- `artifacts/<group>/catalog.json`
-- `artifacts/<group>/edit_plan.json`
-
-Output video:
-- If `--output-video` is only a file name like `out.mp4`, or is under `artifacts/`, it will be placed under the matched input-folder group automatically.
-- If `--output-video` points to another explicit custom directory, that explicit path is preserved.
-
-`edit_plan.json` item schema:
-- `video_id`
-- `src_video`
-- `start`
-- `end`
-- `duration`
-- `reason`
-- `score`
-- `role` (`hook/setup/demo/proof/closing`)
-
-## Boundary
-
-This project currently supports MVP rendering (cut + concat).
-It does not yet include advanced transition design, subtitle burn-in, reflexion loops, or RAG-driven retrieval.
+- 自动切片 v1 生成可复核方案，不做无人值守的一键成片。
+- manual 模式选择并拼接 xlsx 已定义片段，不做片段内部的二次节奏裁剪。
+- 渲染以可靠的裁剪与拼接为主，暂未提供高级转场、字幕烧录或 RAG 检索。

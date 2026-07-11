@@ -50,11 +50,6 @@ DEFAULT_CONFIG: dict = {
     "asr": {
         "model_name": DEFAULT_MODEL_NAMES["asr"],
         "language": "zh",
-        "temperature": 0.0,
-        "beam_size": 5,
-        "best_of": 5,
-        "condition_on_previous_text": True,
-        "initial_prompt": False,
         "text_replacements": {},
         "transcript_json": "transcript.json",
         "transcript_srt": "transcript.srt",
@@ -78,15 +73,11 @@ DEFAULT_CONFIG: dict = {
         "image_detail": "low",
         "local_image_max_side": 768,
         "local_image_jpeg_quality": 60,
-        "prompt_template": "",
     },
     "strategy": {
         "model_name": DEFAULT_MODEL_NAMES["strategy"],
         "api_key_env": DEFAULT_API_CONFIG["strategy"]["api_key_env"],
         "endpoint": DEFAULT_API_CONFIG["strategy"]["endpoint"],
-        "min_clip_duration": 3.0,
-        "max_clip_duration": 30,
-        "edit_plan_json": "edit_plan.json",
         "quality": {
             "enabled": True,
             "duplicate_similarity_threshold": 0.86,
