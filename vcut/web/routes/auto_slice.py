@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from vcut.web import service
+from vcut.web.services import auto_slice as service
 
 router = APIRouter()
 router.add_api_route("/api/brands/{brand}/slice-profile", service.get_slice_profile, methods=["GET"])

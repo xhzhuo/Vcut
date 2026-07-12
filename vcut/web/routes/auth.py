@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
-from vcut.web import service
+from vcut.web.services import auth as service
 
 router = APIRouter()
 router.add_api_route("/", service.index, methods=["GET"], response_class=HTMLResponse)

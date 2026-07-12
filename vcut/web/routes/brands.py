@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from vcut.web import service
+from vcut.web.services import brands as service
 
 router = APIRouter()
 router.add_api_route("/api/storage", service.storage_usage, methods=["GET"])

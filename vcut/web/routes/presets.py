@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from vcut.web import service
+from vcut.web.services import presets as service
 
 router = APIRouter()
 router.add_api_route("/api/brands/{brand}/prompts", service.list_prompts, methods=["GET"])

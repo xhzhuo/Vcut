@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from vcut.web import service
+from vcut.web.services import outputs as service
 
 router = APIRouter()
 router.add_api_route("/api/brands/{brand}/outputs", service.list_brand_outputs, methods=["GET"])

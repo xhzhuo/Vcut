@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from vcut.web import service
+from vcut.web.services import manual_tasks as service
 
 router = APIRouter()
 router.add_api_route("/api/tasks", service.create_task, methods=["POST"])

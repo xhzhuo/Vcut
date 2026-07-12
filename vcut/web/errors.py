@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import re
+import logging
+
+from vcut.web.paths import auto_slice_artifact_dir
+
+logger = logging.getLogger(__name__)
 
 
 def public_pipeline_error(raw_error: str) -> str:
@@ -37,4 +42,14 @@ def public_pipeline_error(raw_error: str) -> str:
     return "生成没有完成。请确认素材文件可以正常打开、切片方案文件已上传，然后稍后重试。"
 
 
-__all__ = ["public_pipeline_error"]
+def write_task_error_log(brand: str, raw_error: str) -> None:
+    """Preserve the historical auto-slice error.log location for task diagnostics."""
+    try:
+        error_path = auto_slice_artifact_dir(brand) / "error.log"
+        error_path.parent.mkdir(parents=True, exist_ok=True)
+        error_path.write_text(str(raw_error or ""), encoding="utf-8")
+    except OSError:
+        logger.exception("Failed to write task error log")
+
+
+__all__ = ["public_pipeline_error", "write_task_error_log"]
