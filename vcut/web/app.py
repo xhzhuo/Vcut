@@ -12,6 +12,7 @@ import types
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+from fastapi.exceptions import RequestValidationError
 
 from vcut.web import service as _service
 from vcut.web.routes import (
@@ -22,9 +23,11 @@ from vcut.web.routes import (
     presets_router,
     tasks_router,
 )
+from vcut.web.validation import validation_exception_handler
 
 
 app = FastAPI(title="VCut")
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_middleware(SessionMiddleware, secret_key=_service.SECRET_KEY, max_age=86400)
 app.mount("/static", StaticFiles(directory=str(_service.WEB_DIR / "static")), name="static")
 

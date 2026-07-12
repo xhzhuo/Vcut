@@ -30,9 +30,6 @@ from vcut.web.task_progress import detect_manual_progress, refresh_running_tasks
 from vcut.web.tasks import Task, public_task_dict, record_task_failure, run_logged_process
 
 logger = logging.getLogger(__name__)
-_tasks = get_context().manual_tasks
-_lock = get_context().task_lock
-
 def _find_output_video(task: Task) -> str | None:
     """Find the actual output video after pipeline completes."""
     # Check the expected path first
@@ -199,10 +196,11 @@ async def create_task(body: dict, current_user: str = Depends(get_current_user))
     if variants < 1 or variants > 10:
         raise HTTPException(status_code=400, detail="生成变体数量必须在 1 到 10 之间")
 
-    with _lock:
+    context = get_context()
+    with context.task_lock:
         refresh_running_tasks()
         # Check if any task is actually running
-        if any(t.status == "running" for t in _tasks.values()):
+        if any(t.status == "running" for t in context.manual_tasks.values()):
             raise HTTPException(status_code=429, detail="已有任务在运行，请等待完成")
 
     # Clean up old artifacts before creating task to prevent progress detection confusion
@@ -225,8 +223,8 @@ async def create_task(body: dict, current_user: str = Depends(get_current_user))
         artifacts_subdir=brand,
     )
 
-    with _lock:
-        _tasks[task_id] = task
+    with context.task_lock:
+        context.manual_tasks[task_id] = task
 
     thread = threading.Thread(target=_run_manual_pipeline, args=(task,), daemon=True)
     thread.start()
@@ -235,15 +233,17 @@ async def create_task(body: dict, current_user: str = Depends(get_current_user))
 
 
 async def list_tasks(current_user: str = Depends(get_current_user)):
-    with _lock:
+    context = get_context()
+    with context.task_lock:
         refresh_running_tasks()
-    return [_task_dict(t) for t in _tasks.values()]
+    return [_task_dict(t) for t in context.manual_tasks.values()]
 
 
 async def get_task(task_id: str, current_user: str = Depends(get_current_user)):
-    with _lock:
+    context = get_context()
+    with context.task_lock:
         refresh_running_tasks()
-        task = _tasks.get(task_id)
+        task = context.manual_tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     detect_manual_progress(task)
@@ -252,7 +252,7 @@ async def get_task(task_id: str, current_user: str = Depends(get_current_user)):
 
 async def abort_task(task_id: str, current_user: str = Depends(get_current_user)):
     logger.info("Abort requested for task %s", task_id)
-    task = _tasks.get(task_id)
+    task = get_context().manual_tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     if task.status != "running":
@@ -293,7 +293,7 @@ async def download_task(task_id: str, current_user: str = Depends(get_current_us
 
 
 async def download_task_variant(task_id: str, variant_index: int, current_user: str = Depends(get_current_user)):
-    task = _tasks.get(task_id)
+    task = get_context().manual_tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     if task.status != "done":
@@ -322,4 +322,3 @@ def _task_dict(task: Task) -> dict[str, Any]:
         use_understanding=task.use_understanding,
         review_criteria=task.review_criteria,
     )
-

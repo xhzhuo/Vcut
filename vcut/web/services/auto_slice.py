@@ -33,10 +33,6 @@ from vcut.web.task_progress import detect_auto_slice_progress, refresh_running_t
 from vcut.web.tasks import AutoSliceTask, public_task_dict, record_task_failure, run_logged_process
 
 logger = logging.getLogger(__name__)
-_tasks = get_context().manual_tasks
-_auto_slice_tasks = get_context().auto_slice_tasks
-_lock = get_context().task_lock
-
 _AUTO_SLICE_STAGE_ORDER = [
     ("transcripts", "transcripts.json", 18),
     ("shot_detect", "shots.json", 28),
@@ -226,9 +222,10 @@ async def create_auto_slice_task(brand: str, current_user: str = Depends(get_cur
         raise HTTPException(status_code=400, detail="请先上传视频素材")
     profile = _load_brand_slice_profile(brand)
     _write_brand_slice_profile(brand, profile)
-    with _lock:
+    context = get_context()
+    with context.task_lock:
         refresh_running_tasks()
-        if any(t.status == "running" for t in _tasks.values()) or any(t.status == "running" for t in _auto_slice_tasks.values()):
+        if any(t.status == "running" for t in context.manual_tasks.values()) or any(t.status == "running" for t in context.auto_slice_tasks.values()):
             raise HTTPException(status_code=429, detail="已有任务在运行，请等待完成")
     task_id = uuid.uuid4().hex[:12]
     task = AutoSliceTask(
@@ -239,15 +236,15 @@ async def create_auto_slice_task(brand: str, current_user: str = Depends(get_cur
         progress=0,
         output_xlsx=str(_auto_slice_xlsx_path(brand)),
     )
-    with _lock:
-        _auto_slice_tasks[task_id] = task
+    with context.task_lock:
+        context.auto_slice_tasks[task_id] = task
     thread = threading.Thread(target=_run_auto_slice_task, args=(task,), daemon=True)
     thread.start()
     return {"id": task_id, "status": "running"}
 
 
 async def get_auto_slice_task(task_id: str, current_user: str = Depends(get_current_user)):
-    task = _auto_slice_tasks.get(task_id)
+    task = get_context().auto_slice_tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     detect_auto_slice_progress(task)
@@ -280,4 +277,3 @@ async def confirm_auto_slice_result(brand: str, body: dict, current_user: str = 
         raise HTTPException(status_code=409, detail="正式切片方案已存在，需要确认覆盖")
     shutil.copy2(auto_path, manual_path)
     return {"ok": True, "filename": manual_path.name}
-
