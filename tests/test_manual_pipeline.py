@@ -28,7 +28,6 @@ def _fake_plan_builder_for_labels(video_dir: Path):
         segments,
         labels,
         variants,
-        max_total_duration=None,
         use_llm=False,
         **_kwargs,
     ):
@@ -96,7 +95,6 @@ def test_run_pipeline_manual_mode_writes_artifacts_and_calls_render(monkeypatch,
         manual_video_dir=str(video_dir),
         manual_labels=[ZH_PAIN, ZH_SCENE, ZH_BENEFIT, ZH_CTA],
         manual_variants=1,
-        manual_max_duration=None,
         manual_use_asr_llm=True,
         manual_goal=None,
         build_transcript_index_fn=_fake_transcript_index,
@@ -109,6 +107,142 @@ def test_run_pipeline_manual_mode_writes_artifacts_and_calls_render(monkeypatch,
     assert len(plan) == 4
     assert plan[0]["role"] == "hook"
     assert plan[-1]["role"] == "closing"
+
+
+def test_manual_selection_optimizer_renders_one_winner_per_variant_and_writes_trace(tmp_path) -> None:
+    root = tmp_path / "manual_optimizer_pipeline"
+    video_dir = root / "videos"
+    video_dir.mkdir(parents=True)
+    (video_dir / "1.mp4").write_bytes(b"a")
+    (video_dir / "2.mp4").write_bytes(b"b")
+    xlsx_path = root / "plan.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append([ZH_INDEX, ZH_VIDEO, ZH_PAIN, ZH_SCENE])
+    ws.append([1, "1.mp4", "0s-3s", "3s-6s"])
+    ws.append([2, "2.mp4", "0s-3s", "3s-6s"])
+    wb.save(xlsx_path)
+
+    artifacts_dir = root / "artifacts"
+    rendered = []
+    builder_calls = []
+
+    def fail_legacy_builder(**_kwargs):
+        raise AssertionError("legacy builder must not run when optimizer is enabled")
+
+    def fake_optimizer_builder(*, segments, labels, variants, optimization_log, **_kwargs):
+        builder_calls.append(variants)
+        plans = []
+        for variant_index in range(variants):
+            plan = []
+            for index, label in enumerate(labels):
+                matches = [item for item in segments if item["label"] == label]
+                segment = matches[variant_index % len(matches)]
+                plan.append(
+                    {
+                        "segment_id": segment["segment_id"],
+                        "video_id": Path(segment["src_video"]).name,
+                        "src_video": segment["src_video"],
+                        "start": segment["start"],
+                        "end": segment["end"],
+                        "duration": segment["duration"],
+                        "reason": "optimized",
+                        "score": 1.0,
+                        "role": "hook" if index == 0 else "closing",
+                    }
+                )
+            optimization_log.append(
+                {
+                    "winner_plan_id": f"P{variant_index + 1}",
+                    "winner_segment_ids": [item["segment_id"] for item in plan],
+                    "edit_plan": plan,
+                    "llm_call_count": 4,
+                }
+            )
+            plans.append(plan)
+        return plans
+
+    def fake_render(**kwargs):
+        rendered.append(kwargs["edit_plan"])
+        return {}
+
+    run_manual_pipeline(
+        config={
+            "render": {"enabled": True},
+            "strategy": {"selection_optimizer": {"enabled": True}},
+        },
+        artifacts_dir=artifacts_dir,
+        output_video=str(root / "out.mp4"),
+        manual_xlsx=str(xlsx_path),
+        manual_video_dir=str(video_dir),
+        manual_labels=[ZH_PAIN, ZH_SCENE],
+        manual_variants=2,
+        manual_use_asr_llm=True,
+        manual_goal=None,
+        build_transcript_index_fn=_fake_transcript_index,
+        build_manual_edit_plans_fn=fail_legacy_builder,
+        build_optimized_manual_edit_plans_fn=fake_optimizer_builder,
+        render_video_fn=fake_render,
+    )
+
+    assert builder_calls == [2]
+    assert len(rendered) == 2
+    trace_path = artifacts_dir / "runs" / "out" / "selection_optimization.json"
+    assert trace_path.exists()
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    assert trace["winner_plan_id"] == "P1"
+    assert trace["llm_call_count"] == 4
+    second_trace = artifacts_dir / "runs" / "out_002" / "selection_optimization.json"
+    assert json.loads(second_trace.read_text(encoding="utf-8"))["winner_plan_id"] == "P2"
+
+
+def test_manual_selection_optimizer_writes_trace_when_builder_fails(tmp_path) -> None:
+    root = tmp_path / "manual_optimizer_failure"
+    video_dir = root / "videos"
+    video_dir.mkdir(parents=True)
+    (video_dir / "1.mp4").write_bytes(b"a")
+    xlsx_path = root / "plan.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append([ZH_INDEX, ZH_VIDEO, ZH_PAIN])
+    ws.append([1, "1.mp4", "0s-3s"])
+    wb.save(xlsx_path)
+    artifacts_dir = root / "artifacts"
+
+    def fake_optimizer_builder(*, optimization_log, **_kwargs):
+        optimization_log.append(
+            {
+                "variant_index": 0,
+                "status": "failed",
+                "stage": "source_feasibility",
+                "source_feasibility": {"status": "infeasible"},
+            }
+        )
+        raise RuntimeError("source_diversity constraint infeasible")
+
+    with pytest.raises(RuntimeError, match="source_diversity"):
+        run_manual_pipeline(
+            config={
+                "render": {"enabled": False},
+                "strategy": {"selection_optimizer": {"enabled": True}},
+            },
+            artifacts_dir=artifacts_dir,
+            output_video=str(root / "out.mp4"),
+            manual_xlsx=str(xlsx_path),
+            manual_video_dir=str(video_dir),
+            manual_labels=[ZH_PAIN],
+            manual_variants=1,
+            manual_use_asr_llm=True,
+            manual_goal=None,
+            build_transcript_index_fn=_fake_transcript_index,
+            build_optimized_manual_edit_plans_fn=fake_optimizer_builder,
+        )
+
+    trace_path = artifacts_dir / "runs" / "out" / "selection_optimization.json"
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    assert trace["status"] == "failed"
+    assert trace["stage"] == "source_feasibility"
+    assert "source_diversity" in trace["error"]
 
 
 def test_run_pipeline_manual_mode_asr_llm_uses_full_segments(monkeypatch, tmp_path) -> None:
@@ -147,7 +281,6 @@ def test_run_pipeline_manual_mode_asr_llm_uses_full_segments(monkeypatch, tmp_pa
         segments,
         labels,
         variants,
-        max_total_duration=None,
         use_llm=False,
         llm_goal=None,
         llm_model_name=None,
@@ -225,6 +358,29 @@ def test_run_pipeline_applies_manual_review_criteria_override(monkeypatch, tmp_p
     assert review_config["criteria"] == "必须检查结尾是否自然收束。"
 
 
+def test_run_pipeline_enables_manual_selection_optimizer(monkeypatch, tmp_path) -> None:
+    captured = {}
+    config = {
+        "artifacts_dir": str(tmp_path / "artifacts"),
+        "strategy": {"selection_optimizer": {"enabled": False}},
+    }
+    monkeypatch.setattr("vcut.core.pipeline.load_config", lambda _: config)
+
+    def fake_run_manual_pipeline(**kwargs):
+        captured["config"] = kwargs["config"]
+
+    monkeypatch.setattr("vcut.core.pipeline.run_manual_pipeline", fake_run_manual_pipeline)
+    run_pipeline(
+        output_video=str(tmp_path / "out.mp4"),
+        manual_xlsx=str(tmp_path / "plan.xlsx"),
+        manual_video_dir=str(tmp_path),
+        manual_labels=[ZH_PAIN],
+        manual_selection_optimizer=True,
+    )
+
+    assert captured["config"]["strategy"]["selection_optimizer"]["enabled"] is True
+
+
 def test_run_pipeline_manual_mode_records_signature_after_render(monkeypatch, tmp_path) -> None:
     root = tmp_path / "manual_pipeline_signature"
     root.mkdir(parents=True, exist_ok=True)
@@ -260,7 +416,6 @@ def test_run_pipeline_manual_mode_records_signature_after_render(monkeypatch, tm
         manual_video_dir=str(video_dir),
         manual_labels=[ZH_PAIN],
         manual_variants=1,
-        manual_max_duration=None,
         manual_use_asr_llm=True,
         manual_goal=None,
         build_transcript_index_fn=_fake_transcript_index,
@@ -292,7 +447,6 @@ def test_run_pipeline_manual_mode_writes_rejected_reviews_before_failure(tmp_pat
         segments,
         labels,
         variants,
-        max_total_duration=None,
         use_llm=False,
         llm_goal=None,
         llm_model_name=None,
@@ -327,7 +481,6 @@ def test_run_pipeline_manual_mode_writes_rejected_reviews_before_failure(tmp_pat
             manual_video_dir=str(video_dir),
             manual_labels=[ZH_PAIN],
             manual_variants=1,
-            manual_max_duration=None,
             manual_use_asr_llm=True,
             manual_goal=None,
             build_transcript_index_fn=_fake_transcript_index,

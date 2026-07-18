@@ -5,10 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 import unicodedata
 from pathlib import Path
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -65,31 +63,11 @@ def _build_plan_item(segment: dict, role: str) -> dict:
 
 def _build_plan_from_selected_segments(
     selected: list[dict],
-    *,
-    max_total_duration: float | None,
 ) -> list[dict]:
     plan: list[dict] = []
-    total = 0.0
     for idx, segment in enumerate(selected):
         role = _assign_role(idx, len(selected))
-        item = _build_plan_item(segment, role)
-        if max_total_duration is None:
-            plan.append(item)
-            continue
-
-        duration = float(item["duration"])
-        if total + duration <= max_total_duration:
-            plan.append(item)
-            total += duration
-            continue
-
-        remain = round(max_total_duration - total, 3)
-        if remain <= 0.1:
-            break
-        item["end"] = round(float(item["start"]) + remain, 3)
-        item["duration"] = remain
-        plan.append(item)
-        break
+        plan.append(_build_plan_item(segment, role))
     return plan
 
 
@@ -284,115 +262,11 @@ def _select_with_llm(
     return selected
 
 
-def _resolve_ffprobe_command() -> str:
-    from vcut.io.ffmpeg_utils import resolve_ffprobe_command
-    return resolve_ffprobe_command()
-
-
-def _probe_duration_seconds(src_video: str) -> float | None:
-    ffprobe = _resolve_ffprobe_command()
-    command = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        src_video,
-    ]
-    try:
-        proc = subprocess.run(
-            command,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return None
-    out = str(proc.stdout or "").strip()
-    if not out:
-        return None
-    try:
-        return float(out)
-    except ValueError:
-        return None
-
-
-def _is_full_single_source_plan(edit_plan: list[dict], duration: float, eps: float = 0.05) -> bool:
-    if not edit_plan:
-        return False
-    sources = {str(item.get("src_video", "")) for item in edit_plan}
-    if len(sources) != 1:
-        return False
-
-    ordered = list(edit_plan)
-    by_start = sorted(ordered, key=lambda item: float(item.get("start", 0.0)))
-    if ordered != by_start:
-        return False
-
-    intervals: list[tuple[float, float]] = []
-    for item in ordered:
-        start = float(item.get("start", 0.0))
-        end = float(item.get("end", 0.0))
-        if end <= start:
-            return False
-        intervals.append((start, end))
-
-    merged: list[list[float]] = []
-    for start, end in intervals:
-        if not merged:
-            merged.append([start, end])
-            continue
-        prev = merged[-1]
-        if start <= prev[1] + eps:
-            prev[1] = max(prev[1], end)
-        else:
-            merged.append([start, end])
-
-    if len(merged) != 1:
-        return False
-    cover_start, cover_end = merged[0]
-    return cover_start <= eps and cover_end >= duration - eps
-
-
-def enforce_not_identical_to_source(
-    edit_plan: list[dict],
-    duration_probe: Callable[[str], float | None] | None = None,
-) -> list[dict]:
-    """Prevent output plan from being effectively identical to one source video."""
-    if not edit_plan:
-        return edit_plan
-    probe = duration_probe or _probe_duration_seconds
-    src_video = str(edit_plan[0].get("src_video", ""))
-    duration = probe(src_video)
-    if duration is None:
-        return edit_plan
-    if not _is_full_single_source_plan(edit_plan, duration):
-        return edit_plan
-
-    adjusted = [dict(item) for item in edit_plan]
-    last = adjusted[-1]
-    start = float(last.get("start", 0.0))
-    end = float(last.get("end", 0.0))
-    trim = min(0.5, max(0.1, (end - start) * 0.2))
-    new_end = round(end - trim, 3)
-    if new_end <= start + 0.05:
-        raise ValueError(
-            "Generated plan is effectively identical to source video and cannot be safely trimmed."
-        )
-    last["end"] = new_end
-    last["duration"] = round(new_end - start, 3)
-    return adjusted
-
-
 def build_manual_edit_plans(
     segments: list[dict],
     labels: list[str],
     variants: int,
     *,
-    max_total_duration: float | None = None,
     use_llm: bool = False,
     llm_goal: str | None = None,
     llm_model_name: str | None = None,
@@ -477,11 +351,7 @@ def build_manual_edit_plans(
                     )
                     if quality_issues:
                         raise ValueError("; ".join(quality_issues))
-                    plan = _build_plan_from_selected_segments(
-                        selected=chosen,
-                        max_total_duration=max_total_duration,
-                    )
-                    plan = enforce_not_identical_to_source(plan)
+                    plan = _build_plan_from_selected_segments(selected=chosen)
                     review = review_manual_edit_plan(
                         selected=chosen,
                         edit_plan=plan,

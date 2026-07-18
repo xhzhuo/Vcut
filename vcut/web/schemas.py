@@ -29,6 +29,7 @@ class TaskCreateRequest(ApiModel):
     unique_src_video: bool = False
     use_understanding: bool = False
     review_criteria: str = ""
+    selection_optimizer: bool = False
 
     @field_validator("variants", mode="before")
     @classmethod

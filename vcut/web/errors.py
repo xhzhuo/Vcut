@@ -21,6 +21,10 @@ def public_pipeline_error(raw_error: str) -> str:
         return f"标签「{label}」可用素材不足。请补充这个标签的素材，或调整标签顺序后重试。"
     if "only generated" in lower and "unique plans" in lower:
         return "这次没有找到足够的合格片段组合。可以减少生成数量，调整标签顺序，或补充更多素材后重试。"
+    if "source_diversity constraint infeasible" in lower:
+        return "各标签的候选来源过于集中，无法满足单一来源最多占一半的混剪要求。请为来源不足的标签补充其他视频素材后重试。"
+    if "selection optimizer produced no reviewer-approved plan" in lower:
+        return "候选组合经过修复后仍未达到成片审核标准。请查看选片诊断，或调整标签顺序、剪辑目标和素材后重试。"
     if "video understanding api key missing" in lower or "visual frame api key missing" in lower:
         return "画面扫描没有完成：视觉理解 API Key 未配置。请检查 .env 后重试。"
     if "visual frame api" in lower or "visual scan" in lower:

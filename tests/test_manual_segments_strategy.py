@@ -16,9 +16,9 @@ from vcut.manual.reviewer import _adjacent_pairs, _normalize_review, _segment_su
 from vcut.manual.quality import validate_manual_selection
 from vcut.manual.segments import load_manual_segments_from_excel, parse_time_ranges
 from vcut.manual.strategy import (
+    _build_plan_from_selected_segments,
     _candidate_entry,
     build_manual_edit_plans,
-    enforce_not_identical_to_source,
 )
 from vcut.manual.visual_payload import build_visual_payload
 
@@ -257,8 +257,7 @@ def test_goal_normalizer_calls_llm_and_preserves_raw_goal(monkeypatch) -> None:
         captured["user"] = json.loads(messages[1]["content"])
         return json.dumps(
             {
-                "objective": "做 15 秒产品卖点短视频",
-                "target_duration_seconds": 15,
+                "objective": "突出产品卖点",
                 "audience": "年轻妈妈",
                 "tone": "自然可信",
                 "narrative_arc": ["hook", "demo", "closing"],
@@ -283,7 +282,8 @@ def test_goal_normalizer_calls_llm_and_preserves_raw_goal(monkeypatch) -> None:
     assert "固定 JSON" in captured["system"]
     assert "默认按广告混剪目标理解" in captured["system"]
     assert captured["user"]["goal"] == "15秒，突出温和，给年轻妈妈看"
-    assert goal["target_duration_seconds"] == 15.0
+    assert "忽略用户提出的成片总时长" in captured["system"]
+    assert "target_duration_seconds" not in goal
     assert goal["must_include"] == ["温和"]
     assert goal["raw_goal"] == "15秒，突出温和，给年轻妈妈看"
 
@@ -527,32 +527,32 @@ def test_reviewer_uses_custom_criteria(monkeypatch) -> None:
     assert "你是短视频剪辑方案的最终质量审核员" in captured["system"]
 
 
-def test_enforce_not_identical_to_source_trims_last_clip() -> None:
-    plan = [
+def test_build_plan_preserves_complete_selected_ranges() -> None:
+    selected = [
         {
-            "video_id": "1.mp4",
+            "segment_id": "s1",
+            "video_file": "1.mp4",
             "src_video": "1.mp4",
+            "label": ZH_PAIN,
             "start": 0.0,
             "end": 5.0,
-            "duration": 5.0,
-            "reason": "x",
-            "score": 1.0,
-            "role": "hook",
         },
         {
-            "video_id": "1.mp4",
+            "segment_id": "s2",
+            "video_file": "1.mp4",
             "src_video": "1.mp4",
+            "label": ZH_SCENE_SHORT,
             "start": 5.0,
             "end": 10.0,
-            "duration": 5.0,
-            "reason": "x",
-            "score": 1.0,
-            "role": "closing",
         },
     ]
-    adjusted = enforce_not_identical_to_source(plan, duration_probe=lambda _src: 10.0)
-    assert adjusted[-1]["end"] < 10.0
-    assert adjusted[-1]["duration"] < 5.0
+
+    plan = _build_plan_from_selected_segments(selected)
+
+    assert [(item["start"], item["end"], item["duration"]) for item in plan] == [
+        (0.0, 5.0, 5.0),
+        (5.0, 10.0, 5.0),
+    ]
 
 
 def test_attach_transcript_text_to_segments() -> None:
@@ -604,7 +604,6 @@ def test_build_manual_edit_plans_with_llm_selection(monkeypatch) -> None:
         lambda *_args, **_kwargs: json.dumps(
             {
                 "objective": "coherent",
-                "target_duration_seconds": None,
                 "audience": "",
                 "tone": "",
                 "narrative_arc": ["hook", "setup", "demo", "proof", "closing"],

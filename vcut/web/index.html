@@ -118,7 +118,26 @@
           <input type="checkbox" id="unique-src-toggle">
           <span class="toggle-slider"></span>
         </label>
-        <label for="unique-src-toggle" style="margin:0; cursor:pointer;">每个标签来自不同视频来源</label>
+        <div>
+          <label for="unique-src-toggle" style="margin:0; cursor:pointer;">每个标签来自不同视频来源</label>
+          <div style="color:#888; font-size:12px; margin-top:4px;">关闭后，多方案优化仍会限制单一来源最多占一半。</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>选片方式</label>
+        <div class="mode-selector" id="selection-mode-selector">
+          <div class="mode-option active" data-value="standard" onclick="selectMode(this)">
+            <div class="mode-icon">⚡</div>
+            <div class="mode-label">标准选片</div>
+            <div class="mode-desc">单方案选择与审核，速度更快</div>
+          </div>
+          <div class="mode-option" data-value="optimized" onclick="selectMode(this)">
+            <div class="mode-icon">✨</div>
+            <div class="mode-label">多方案优化</div>
+            <div class="mode-desc">生成、修复并横向择优，耗时与 API 用量更高</div>
+          </div>
+        </div>
       </div>
 
       <div class="form-group">

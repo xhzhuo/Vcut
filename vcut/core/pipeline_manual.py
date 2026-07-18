@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 from vcut.core.config import DEFAULT_MODEL_NAMES
 from vcut.manual.asr import attach_transcript_text_to_segments, build_transcript_index
 from vcut.manual.segments import load_manual_segments_from_excel, write_manual_segments_json
+from vcut.manual.optimizer import build_optimized_manual_edit_plans
 from vcut.manual.strategy import build_manual_edit_plans
 from vcut.manual.understanding import (
     attach_visual_to_segments,
@@ -89,6 +90,21 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _write_optimizer_failure_trace(path: Path, traces: list[dict], error: Exception) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if len(traces) == 1:
+        payload = dict(traces[0])
+        payload["status"] = "failed"
+        payload.setdefault("error", str(error))
+    else:
+        payload = {
+            "status": "failed",
+            "error": str(error),
+            "variant_traces": traces,
+        }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _review_log_by_signature(review_log: list[dict]) -> dict[str, dict]:
     by_signature: dict[str, dict] = {}
     for record in review_log:
@@ -107,7 +123,6 @@ def run_manual_pipeline(
     manual_video_dir: str,
     manual_labels: list[str],
     manual_variants: int,
-    manual_max_duration: float | None,
     manual_use_asr_llm: bool,
     manual_use_understanding: bool = False,
     manual_goal: str | None,
@@ -115,6 +130,7 @@ def run_manual_pipeline(
     build_transcript_index_fn=build_transcript_index,
     build_visual_index_fn=build_visual_index,
     build_manual_edit_plans_fn=build_manual_edit_plans,
+    build_optimized_manual_edit_plans_fn=build_optimized_manual_edit_plans,
     render_video_fn=render_video,
 ) -> None:
     artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -169,6 +185,8 @@ def run_manual_pipeline(
     llm_endpoint = str(strategy_config.get("endpoint", "")).strip() or None
     quality_config = dict(strategy_config.get("quality", {}))
     review_config = dict(strategy_config.get("review", {}))
+    optimizer_config = dict(strategy_config.get("selection_optimizer", {}))
+    optimizer_enabled = bool(optimizer_config.get("enabled", False))
 
     if not manual_use_asr_llm:
         raise RuntimeError(
@@ -186,6 +204,28 @@ def run_manual_pipeline(
     batch_seen: set[str] = set()
     all_generated_plans: list[list[dict]] = []  # track all plans for prior_plans passing
     review_log: list[dict] = []
+    optimization_log: list[dict] = []
+
+    def _build_plans(**kwargs):
+        if not optimizer_enabled:
+            return build_manual_edit_plans_fn(**kwargs)
+        try:
+            return build_optimized_manual_edit_plans_fn(
+                **kwargs,
+                optimizer_config=optimizer_config,
+                optimization_log=optimization_log,
+            )
+        except Exception as exc:
+            rejected_reviews = [
+                record for record in review_log if record.get("status") == "rejected"
+            ]
+            _write_jsonl(base_run_dir / "rejected_plans.jsonl", rejected_reviews)
+            _write_optimizer_failure_trace(
+                base_run_dir / "selection_optimization.json",
+                optimization_log,
+                exc,
+            )
+            raise
 
     def _dedup_plans(candidates: list[list[dict]], batch_num: int) -> None:
         nonlocal removed_logs
@@ -203,11 +243,10 @@ def run_manual_pipeline(
             batch_seen.add(signature)
 
     # Generate initial batch
-    plans = build_manual_edit_plans_fn(
+    plans = _build_plans(
         segments=segments,
         labels=manual_labels,
         variants=manual_variants,
-        max_total_duration=manual_max_duration,
         use_llm=manual_use_asr_llm,
         llm_goal=manual_goal,
         unique_src_video=manual_unique_src_video,
@@ -232,11 +271,10 @@ def run_manual_pipeline(
             "[manual-dedupe] have %d/%d plans, generating %d more (retry %d/%d)",
             len(kept_plans), manual_variants, deficit, retry + 1, max_retries,
         )
-        extra_plans = build_manual_edit_plans_fn(
+        extra_plans = _build_plans(
             segments=segments,
             labels=manual_labels,
             variants=deficit,
-            max_total_duration=manual_max_duration,
             use_llm=manual_use_asr_llm,
             llm_goal=manual_goal,
             unique_src_video=manual_unique_src_video,
@@ -270,6 +308,11 @@ def run_manual_pipeline(
 
     plans = kept_plans
     reviews_by_signature = _review_log_by_signature(review_log)
+    optimization_by_signature = {
+        _plan_signature(record["edit_plan"]): record
+        for record in optimization_log
+        if isinstance(record.get("edit_plan"), list)
+    }
 
     render_config = dict(config.get("render", {}))
     for idx, plan in enumerate(plans):
@@ -286,6 +329,12 @@ def run_manual_pipeline(
             review_path = run_dir / "review.json"
             review_path.write_text(
                 json.dumps(review_record, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        optimization_record = optimization_by_signature.get(signature)
+        if optimization_record:
+            (run_dir / "selection_optimization.json").write_text(
+                json.dumps(optimization_record, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         if bool(render_config.get("enabled", True)):

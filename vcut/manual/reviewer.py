@@ -24,7 +24,6 @@ def _fallback_structured_goal(goal: str | None) -> dict:
     raw = str(goal or "").strip()
     return {
         "objective": raw or "选择一组台词与画面衔接最连贯的短视频片段。",
-        "target_duration_seconds": None,
         "audience": "",
         "tone": "",
         "narrative_arc": ["hook", "setup", "demo", "proof", "closing"],

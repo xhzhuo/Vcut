@@ -16,7 +16,6 @@ DEFAULT_NARRATIVE_ARC = ["hook", "setup", "demo", "proof", "closing"]
 DEFAULT_AVOID = ["台词重复", "广告感突兀", "跳到 CTA 太快"]
 REQUIRED_GOAL_KEYS = {
     "objective",
-    "target_duration_seconds",
     "audience",
     "tone",
     "narrative_arc",
@@ -32,7 +31,6 @@ def default_structured_goal(raw_goal: str | None = None) -> dict:
     raw = str(raw_goal or "").strip()
     return {
         "objective": raw or DEFAULT_OBJECTIVE,
-        "target_duration_seconds": None,
         "audience": "",
         "tone": "",
         "narrative_arc": list(DEFAULT_NARRATIVE_ARC),
@@ -63,15 +61,6 @@ def _coerce_structured_goal(parsed: Any, raw_goal: str) -> dict:
     objective = str(parsed.get("objective", "")).strip()
     if objective:
         base["objective"] = objective
-
-    duration = parsed.get("target_duration_seconds")
-    if duration is None or duration == "":
-        base["target_duration_seconds"] = None
-    else:
-        try:
-            base["target_duration_seconds"] = float(duration)
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError("Goal normalizer target_duration_seconds must be a number or null.") from exc
 
     base["audience"] = str(parsed.get("audience", "")).strip()
     base["tone"] = str(parsed.get("tone", "")).strip()

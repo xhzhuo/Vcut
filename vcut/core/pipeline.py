@@ -22,12 +22,12 @@ def run_pipeline(
     manual_video_dir: str | None = None,
     manual_labels: list[str] | None = None,
     manual_variants: int = 1,
-    manual_max_duration: float | None = None,
     manual_use_asr_llm: bool = False,
     manual_use_understanding: bool = False,
     manual_goal: str | None = None,
     manual_unique_src_video: bool = False,
     manual_review_criteria: str | None = None,
+    manual_selection_optimizer: bool = False,
     group_name: str | None = None,
     auto_slice_dir: str | None = None,
     slice_profile: str | None = None,
@@ -56,6 +56,9 @@ def run_pipeline(
     if manual_review_criteria and manual_review_criteria.strip():
         review_config = config.setdefault("strategy", {}).setdefault("review", {})
         review_config["criteria"] = manual_review_criteria.strip()
+    if manual_selection_optimizer:
+        optimizer_config = config.setdefault("strategy", {}).setdefault("selection_optimizer", {})
+        optimizer_config["enabled"] = True
 
     if not manual_xlsx:
         raise ValueError("Manual mode requires --manual-xlsx parameter.")
@@ -80,7 +83,6 @@ def run_pipeline(
         manual_video_dir=video_dir,
         manual_labels=labels,
         manual_variants=manual_variants,
-        manual_max_duration=manual_max_duration,
         manual_use_asr_llm=manual_use_asr_llm,
         manual_use_understanding=manual_use_understanding,
         manual_goal=manual_goal or goal,

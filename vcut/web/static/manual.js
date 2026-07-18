@@ -77,7 +77,7 @@ function renderLabelTags() {
 document.getElementById('back-btn').addEventListener('click', () => showSection('brand'));
 
 function selectMode(el) {
-  document.querySelectorAll('.mode-option').forEach(o => o.classList.remove('active'));
+  el.parentElement.querySelectorAll('.mode-option').forEach(o => o.classList.remove('active'));
   el.classList.add('active');
 }
 
@@ -97,7 +97,8 @@ document.getElementById('start-btn').addEventListener('click', async () => {
   const reviewCriteria = document.getElementById('review-criteria-input').value.trim();
   if (reviewCriteria) body.review_criteria = reviewCriteria;
   body.unique_src_video = document.getElementById('unique-src-toggle').checked;
-  body.use_understanding = document.querySelector('.mode-option.active')?.dataset.value === 'asr+visual';
+  body.use_understanding = document.querySelector('#mode-selector .mode-option.active')?.dataset.value === 'asr+visual';
+  body.selection_optimizer = document.querySelector('#selection-mode-selector .mode-option.active')?.dataset.value === 'optimized';
   try {
     const resp = await fetch('/api/tasks', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
     if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '请求失败'); }
@@ -214,8 +215,10 @@ function resetUI() {
   document.getElementById('goal-input').value = '';
   document.getElementById('prompt-select').innerHTML = '<option value="">选择预设目标（可选）</option>';
   loadReviewCriteria();
-  document.querySelectorAll('.mode-option').forEach(o => o.classList.remove('active'));
-  document.querySelector('.mode-option[data-value="asr"]').classList.add('active');
+  document.querySelectorAll('#mode-selector .mode-option').forEach(o => o.classList.remove('active'));
+  document.querySelector('#mode-selector .mode-option[data-value="asr"]').classList.add('active');
+  document.querySelectorAll('#selection-mode-selector .mode-option').forEach(o => o.classList.remove('active'));
+  document.querySelector('#selection-mode-selector .mode-option[data-value="standard"]').classList.add('active');
   // Reset progress bar and stage tags
   document.getElementById('progress-bar').style.width = '0%';
   document.getElementById('stage-text').textContent = '正在准备生成任务...';

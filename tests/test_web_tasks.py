@@ -136,6 +136,51 @@ def test_public_pipeline_error_explains_label_shortage() -> None:
     assert "标签「结尾」" in message
     assert "素材不足" in message
 
+
+def test_public_pipeline_error_explains_source_diversity_shortage() -> None:
+    message = public_pipeline_error(
+        "source_diversity constraint infeasible: each source may supply at most 2 of 4 labels"
+    )
+
+    assert "单一来源最多占一半" in message
+    assert "补充其他视频素材" in message
+
+
+def test_public_pipeline_error_explains_unapproved_optimizer_result() -> None:
+    message = public_pipeline_error("Selection optimizer produced no reviewer-approved plan.")
+
+    assert "仍未达到成片审核标准" in message
+    assert "查看选片诊断" in message
+
+
+def test_manual_task_command_enables_selected_optimizer(monkeypatch, tmp_path) -> None:
+    inputs_dir = tmp_path / "inputs"
+    artifacts_dir = tmp_path / "artifacts"
+    output_dir = tmp_path / "output"
+    (inputs_dir / "brand_a").mkdir(parents=True)
+    set_web_context(monkeypatch, inputs_dir=inputs_dir)
+    set_web_context(monkeypatch, artifacts_dir=artifacts_dir)
+    set_web_context(monkeypatch, output_dir=output_dir)
+    captured = {}
+
+    def fake_run_logged_process(_task, command, **_kwargs):
+        captured["command"] = command
+        return 0, []
+
+    monkeypatch.setattr(manual_tasks, "run_logged_process", fake_run_logged_process)
+    task = Task(
+        id="optimized",
+        brand="brand_a",
+        labels=["开头", "结尾"],
+        selection_optimizer=True,
+        status="running",
+    )
+
+    manual_tasks._run_manual_pipeline(task)
+
+    assert "--manual-selection-optimizer" in captured["command"]
+    assert manual_tasks._task_dict(task)["selection_optimizer"] is True
+
 def test_select_task_output_dir_falls_back_to_artifacts(monkeypatch, tmp_path) -> None:
     output_dir = tmp_path / "output"
     artifacts_dir = tmp_path / "artifacts"

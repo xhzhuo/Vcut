@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from vcut.web.app import app
 from vcut.web.context import WebContext, get_context, set_context
+from vcut.web.schemas import TaskCreateRequest
 
 
 @pytest.fixture
@@ -91,3 +92,11 @@ def test_openapi_exposes_typed_payloads(web_client) -> None:
     preset_schema = schema["paths"]["/api/review/criteria"]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert task_schema["$ref"].endswith("/TaskCreateRequest")
     assert preset_schema["$ref"].endswith("/PresetCreateRequest")
+    task_model = schema["components"]["schemas"]["TaskCreateRequest"]
+    assert task_model["properties"]["selection_optimizer"]["default"] is False
+
+
+def test_task_request_accepts_selection_optimizer() -> None:
+    body = TaskCreateRequest(selection_optimizer=True)
+
+    assert body.selection_optimizer is True

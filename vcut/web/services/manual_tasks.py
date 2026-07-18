@@ -121,6 +121,9 @@ def _run_manual_pipeline(task: Task) -> None:
             "--manual-use-asr-llm",
         ]
 
+        if task.selection_optimizer:
+            cmd.append("--manual-selection-optimizer")
+
         if task.unique_src_video:
             cmd.append("--manual-unique-src-video")
 
@@ -217,6 +220,7 @@ async def create_task(body: dict, current_user: str = Depends(get_current_user))
         unique_src_video=body.get("unique_src_video", False),
         use_understanding=body.get("use_understanding", False),
         review_criteria=str(body.get("review_criteria", "")).strip(),
+        selection_optimizer=bool(body.get("selection_optimizer", False)),
         status="running",
         stage="starting",
         progress=0,
@@ -321,4 +325,5 @@ def _task_dict(task: Task) -> dict[str, Any]:
         unique_src_video=task.unique_src_video,
         use_understanding=task.use_understanding,
         review_criteria=task.review_criteria,
+        selection_optimizer=task.selection_optimizer,
     )

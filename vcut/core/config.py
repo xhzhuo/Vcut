@@ -91,6 +91,16 @@ DEFAULT_CONFIG: dict = {
             "min_score": 85,
             "criteria": DEFAULT_REVIEW_CRITERIA_ITEMS_ZH,
         },
+        "selection_optimizer": {
+            "enabled": False,
+            "proposal_count": 3,
+            "max_single_repair_rounds": 1,
+            "pair_repair_enabled": True,
+            "early_accept_score": 92,
+            "source_diversity_enabled": True,
+            "max_source_share": 0.5,
+            "fail_when_infeasible": True,
+        },
     },
     "auto_slice": {
         "visual_scan_enabled": True,
