@@ -2,6 +2,8 @@
 
 VCut 是一个基于 Python 3.11+ 的本地优先广告混剪初稿生成器。系统支持两条互补流程：
 
+> 项目的产品目标、当前/目标架构、Prompt 注册表、配置默认值、质量标准、风险、实验和开发决策统一记录在 [PROJECT_CONTROL.md](PROJECT_CONTROL.md)。README 只负责安装与使用说明。
+
 - **自动切片**：分析品牌视频并生成可人工复核的 `切片方案.auto.xlsx`。
 - **手动成片**：读取确认后的 `切片方案.xlsx`，选择片段并使用 FFmpeg 生成一个或多个广告混剪版本。
 
@@ -36,7 +38,6 @@ python main.py --manual-xlsx ./inputs/品牌名/切片方案.xlsx --manual-video
 常用可选参数：
 
 - `--manual-unique-src-video`：不同标签使用不同来源视频。
-- `--manual-max-duration`：限制单个版本总时长。
 - `--manual-review-criteria`：覆盖本次任务的审核标准。
 - `--config`：加载 YAML 或 JSON 配置。
 
