@@ -37,7 +37,11 @@ def test_render_video_runs_cut_and_concat_flow(monkeypatch, tmp_path) -> None:
     result = render_video(
         edit_plan=edit_plan,
         output_video=output_video,
-        render_config={"temp_dir": str(work_dir / "tmp"), "cleanup_on_success": False},
+        render_config={
+            "temp_dir": str(work_dir / "tmp"),
+            "cleanup_on_success": False,
+            "normalize_clips": False,
+        },
     )
 
     assert Path(output_video).exists()

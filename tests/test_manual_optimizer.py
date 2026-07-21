@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from vcut.manual import optimizer
+from vcut.manual.goal import GoalNormalizationError
 
 
 LABELS = ["开头", "中间段1", "中间段2", "结尾"]
@@ -163,6 +164,33 @@ def test_source_feasibility_fails_before_any_llm_call(monkeypatch) -> None:
     assert traces[0]["stage"] == "source_feasibility"
     assert traces[0]["source_feasibility"]["status"] == "infeasible"
     assert traces[0]["llm_call_count"] == 0
+
+
+def test_optimizer_stops_when_goal_normalization_fails(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+
+    def fail_goal(*_args, **_kwargs):
+        raise GoalNormalizationError("invalid_response", "bad goal JSON")
+
+    monkeypatch.setattr(optimizer, "normalize_goal_with_llm", fail_goal)
+    monkeypatch.setattr(
+        optimizer,
+        "_call_json",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            AssertionError("proposer must not run after goal normalization fails")
+        ),
+    )
+
+    with pytest.raises(GoalNormalizationError, match="invalid_response"):
+        optimizer.build_optimized_manual_edit_plans(
+            _segments(),
+            LABELS,
+            1,
+            use_llm=True,
+            llm_goal="突出产品自然露出",
+            review_config={"min_score": 85},
+            optimizer_config={"proposal_count": 3},
+        )
 
 
 def test_proposer_result_over_source_limit_is_rejected(monkeypatch) -> None:

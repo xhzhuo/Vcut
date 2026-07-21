@@ -130,7 +130,7 @@ class TestNormalizeClips:
         result = normalize_clips([], "ffmpeg", {})
         assert result == []
 
-    def test_first_clip_probe_fails_returns_original(self, tmp_path, monkeypatch):
+    def test_first_clip_probe_failure_stops_normalization(self, tmp_path, monkeypatch):
         clip1 = tmp_path / "clip1.mp4"
         clip2 = tmp_path / "clip2.mp4"
         clip1.write_bytes(b"x")
@@ -140,8 +140,34 @@ class TestNormalizeClips:
             return {}
 
         monkeypatch.setattr("vcut.stages.video_edit.get_video_info", fake_get_video_info)
-        result = normalize_clips([clip1, clip2], "ffmpeg", {})
-        assert result == [clip1, clip2]
+        with pytest.raises(RuntimeError, match="Failed to inspect clip"):
+            normalize_clips([clip1, clip2], "ffmpeg", {})
+
+    def test_clip_conversion_failure_does_not_use_original(self, tmp_path, monkeypatch):
+        clip1 = tmp_path / "clip1.mp4"
+        clip2 = tmp_path / "clip2.mp4"
+        clip1.write_bytes(b"x")
+        clip2.write_bytes(b"x")
+
+        def fake_get_video_info(path):
+            return {
+                "has_video": True,
+                "has_audio": True,
+                "width": 1280 if path == clip2 else 1920,
+                "height": 720 if path == clip2 else 1080,
+                "fps": 30.0,
+                "audio_sample_rate": 44100,
+                "audio_channels": 2,
+            }
+
+        def fail_conversion(_command):
+            raise RuntimeError("conversion failed")
+
+        monkeypatch.setattr("vcut.stages.video_edit.get_video_info", fake_get_video_info)
+        monkeypatch.setattr("vcut.stages.video_edit._run_ffmpeg", fail_conversion)
+
+        with pytest.raises(RuntimeError, match="Failed to normalize clip"):
+            normalize_clips([clip1, clip2], "ffmpeg", {})
 
     def test_audio_normalize_uses_async_pts_options(self, tmp_path, monkeypatch):
         clip1 = tmp_path / "clip1.mp4"

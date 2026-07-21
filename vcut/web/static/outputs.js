@@ -14,6 +14,7 @@ async function loadOutputBrandSelect() {
     if (b.name === current) opt.selected = true;
     sel.appendChild(opt);
   });
+  updateWorkspaceChrome('output');
   if (sel.value) loadOutputs();
 }
 
@@ -52,6 +53,7 @@ function outputSummary(v) {
 async function loadOutputs() {
   const brand = document.getElementById('output-brand-select').value;
   const list = document.getElementById('output-list');
+  updateWorkspaceChrome('output');
   if (!brand) { list.innerHTML = ''; return; }
 
   try {

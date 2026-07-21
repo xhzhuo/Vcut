@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -40,10 +41,26 @@ def detect_manual_progress(task: Task) -> None:
     cache = base / "cache"
 
     def variant_stem(index: int) -> str:
-        return Path(variant_output_path(f"{task.id}.mp4", index)).stem
+        output_file = task.output_file or f"{task.id}.mp4"
+        return Path(variant_output_path(output_file, index)).stem
 
     def is_current(path: Path) -> bool:
         return path.exists() and path.stat().st_mtime >= task.created_at
+
+    if task.use_understanding:
+        visual_path = cache / "manual_visual.json"
+        progress_path = cache / "manual_visual_progress.json"
+        if not is_current(visual_path) and is_current(progress_path):
+            try:
+                visual_progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                visual_progress = {}
+            if visual_progress.get("status") == "running":
+                current = max(0, int(visual_progress.get("current", 0) or 0))
+                total = max(1, int(visual_progress.get("total", 1) or 1))
+                task.stage = "visual"
+                task.progress = min(59, max(41, 40 + int(19 * current / total)))
+                return
 
     last_stage = None
     last_pct = 0
@@ -80,6 +97,24 @@ def detect_manual_progress(task: Task) -> None:
         if output_count < len(output_paths):
             task.stage = "render"
             task.progress = min(95, 80 + int(15 * output_count / len(output_paths)))
+            return
+        quality_paths = [
+            base / "runs" / variant_stem(index) / "render_quality.json"
+            for index in range(1, count + 1)
+        ]
+        passed_quality_count = 0
+        for quality_path in quality_paths:
+            if not is_current(quality_path):
+                continue
+            try:
+                report = json.loads(quality_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            if isinstance(report, dict) and report.get("status") == "passed":
+                passed_quality_count += 1
+        if passed_quality_count < len(quality_paths):
+            task.stage = "render"
+            task.progress = 95
             return
         task.status = "done"
         task.stage = "complete"

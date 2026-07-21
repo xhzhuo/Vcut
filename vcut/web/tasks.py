@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
+
+from vcut.web.process_control import close_job_handle, start_managed_process
 
 
 @dataclass
@@ -21,6 +24,14 @@ class BaseTask:
     internal_error: str = field(default="", repr=False)
     process_exit_seen_at: float | None = field(default=None, repr=False)
     process: subprocess.Popen | None = field(default=None, repr=False)
+    process_job: int | None = field(default=None, repr=False)
+    worker: threading.Thread | None = field(default=None, repr=False)
+    abort_worker: threading.Thread | None = field(default=None, repr=False)
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    cancel_file: str = field(default="", repr=False)
+    abort_started_at: float | None = field(default=None, repr=False)
+    abort_completed_at: float | None = field(default=None, repr=False)
+    abort_error: str = field(default="", repr=False)
 
 
 @dataclass
@@ -70,7 +81,9 @@ def run_logged_process(
     logger: logging.Logger,
     max_lines: int = 80,
 ) -> tuple[int, list[str]]:
-    proc = subprocess.Popen(
+    if task.cancel_event.is_set():
+        return 130, []
+    managed = start_managed_process(
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -78,19 +91,26 @@ def run_logged_process(
         env=env,
         cwd=cwd,
     )
+    proc = managed.process
     task.process = proc
+    task.process_job = managed.job_handle
     task.process_exit_seen_at = None
     output_lines: list[str] = []
-    for raw_line in proc.stdout:  # type: ignore[union-attr]
-        line = raw_line.strip()
-        if not line:
-            continue
-        logger.info("[%s] %s", log_prefix, line)
-        output_lines.append(line)
-        if len(output_lines) > max_lines:
-            output_lines.pop(0)
-    proc.wait()
-    return int(proc.returncode or 0), output_lines
+    try:
+        for raw_line in proc.stdout:  # type: ignore[union-attr]
+            line = raw_line.strip()
+            if not line:
+                continue
+            logger.info("[%s] %s", log_prefix, line)
+            output_lines.append(line)
+            if len(output_lines) > max_lines:
+                output_lines.pop(0)
+        proc.wait()
+        return int(proc.returncode or 0), output_lines
+    finally:
+        close_job_handle(managed.job_handle)
+        task.process_job = None
+        task.process = None
 
 
 def reconcile_running_tasks(

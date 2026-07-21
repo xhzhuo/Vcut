@@ -137,7 +137,7 @@ def describe_visual_frame(
     if not api_key:
         raise RuntimeError(f"Video understanding API key missing: {api_key_env}")
     endpoint = str(understanding_config.get("endpoint") or os.getenv("OPENAI_BASE_URL", "") or "https://token-plan-cn.xiaomimimo.com/v1/chat/completions")
-    model_name = str(understanding_config.get("model_name") or DEFAULT_MODEL_NAMES.get("understanding", "mimo-v2-omni"))
+    model_name = str(understanding_config.get("model_name") or DEFAULT_MODEL_NAMES.get("understanding", "mimo-v2.5"))
     timeout = float(understanding_config.get("timeout", 60.0))
     prompt = {
         "task": VISUAL_FRAME_PROMPT,

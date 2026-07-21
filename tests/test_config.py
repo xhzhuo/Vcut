@@ -34,6 +34,7 @@ def test_load_config_applies_unified_defaults() -> None:
     assert config["asr"]["model_name"] == DEFAULT_MODEL_NAMES["asr"]
     assert config["asr"]["doubao"]["model_name"] == DEFAULT_MODEL_NAMES["asr"]
     assert config["understanding"]["model_name"] == DEFAULT_MODEL_NAMES["understanding"]
+    assert DEFAULT_MODEL_NAMES["understanding"] == "mimo-v2.5"
     assert config["strategy"]["model_name"] == DEFAULT_MODEL_NAMES["strategy"]
     assert config["strategy"]["selection_optimizer"] == {
         "enabled": False,
@@ -45,6 +46,10 @@ def test_load_config_applies_unified_defaults() -> None:
         "max_source_share": 0.5,
         "fail_when_infeasible": True,
     }
+    assert config["render"]["quality"]["require_audio"] is True
+    assert config["render"]["quality"]["max_black_seconds"] == 3.0
+    assert config["render"]["quality"]["max_freeze_seconds"] == 5.0
+    assert config["render"]["quality"]["max_silence_seconds"] == 5.0
 
 
 def test_load_config_keeps_legacy_unknown_fields_for_compatibility(tmp_path) -> None:

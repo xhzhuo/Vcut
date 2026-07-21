@@ -123,7 +123,7 @@ def get_video_info(video_path: Path) -> VideoInfo:
         )
         data = json.loads(result.stdout.decode("utf-8", errors="replace"))
     except Exception as exc:
-        logger.warning("Failed to probe video %s: %s. Returning defaults.", video_path, exc)
+        logger.warning("Failed to probe video %s: %s. Returning no metadata.", video_path, exc)
         return {}
 
     info: dict = {
@@ -182,8 +182,9 @@ def normalize_clips(
     # Auto-detect from first clip if not configured
     first_info = get_video_info(clips[0])
     if not first_info:
-        logger.warning("Could not probe first clip %s, skipping normalization for all clips.", clips[0])
-        return clips
+        raise RuntimeError(
+            f"Failed to inspect clip before normalization: {clips[0]}"
+        )
 
     target_width = target_width or first_info.get("width") or 1920
     target_height = target_height or first_info.get("height") or 1080
@@ -195,8 +196,7 @@ def normalize_clips(
     for clip in clips:
         info = get_video_info(clip)
         if not info:
-            normalized.append(clip)
-            continue
+            raise RuntimeError(f"Failed to inspect clip before normalization: {clip}")
 
         has_video = info.get("has_video", False)
         has_audio = info.get("has_audio", False)
@@ -256,8 +256,7 @@ def normalize_clips(
             normalized.append(output_path)
             logger.info("Normalized clip: %s -> %s", clip.name, output_path.name)
         except Exception as exc:
-            logger.warning("Failed to normalize clip %s: %s. Using original.", clip.name, exc)
-            normalized.append(clip)
+            raise RuntimeError(f"Failed to normalize clip {clip}: {exc}") from exc
 
     return normalized
 

@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from vcut.manual.understanding import (
+    VISUAL_FIELDS,
     VISUAL_PROMPT,
-    _parse_visual_json,
-    _normalize_visual,
     _extract_content_text,
     _is_valid_time,
+    _normalize_visual,
+    _parse_visual_json,
+    _validate_visual_response,
+    build_visual_index,
+    describe_video_segment,
 )
 
 
@@ -186,3 +193,169 @@ class TestIsValidTime:
 
     def test_none(self):
         assert _is_valid_time(None) is False
+
+
+def test_visual_response_missing_fields_is_rejected() -> None:
+    with pytest.raises(RuntimeError, match="missing fields"):
+        _validate_visual_response({"visual_energy": "medium"})
+
+
+def test_describe_video_segment_retries_invalid_response_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MIMO_API_KEY", "test-key")
+    monkeypatch.setattr("vcut.manual.understanding._video_to_data_url", lambda _path: "data:video/mp4;base64,AAAA")
+    calls: list[str] = []
+    complete = {field: "" for field in VISUAL_FIELDS}
+    complete.update(
+        {
+            "visual_energy": "low",
+            "shot_type": "other",
+            "product_presence": "none",
+            "camera_motion": "static",
+            "text_overlays": [],
+            "scene_cut_points": [],
+            "suitable_roles": ["setup"],
+            "role_fit_scores": {"setup": 5},
+            "quality_score": 5,
+        }
+    )
+
+    def fake_call(_data_url, prompt, **_kwargs):
+        calls.append(prompt)
+        payload = {"visual_energy": "low"} if len(calls) == 1 else complete
+        return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+    monkeypatch.setattr("vcut.manual.understanding._call_mimo_video_api", fake_call)
+
+    result = describe_video_segment("unused.mp4", {})
+
+    assert result["analysis_status"] == "success"
+    assert len(calls) == 2
+    assert "上一次响应未通过 JSON 协议检查" in calls[1]
+
+
+def test_build_visual_index_marks_invalid_segment_as_missing(tmp_path: Path) -> None:
+    index = build_visual_index(
+        [
+            {
+                "segment_id": "missing-range",
+                "src_video": "",
+                "start": 2.0,
+                "end": 1.0,
+            }
+        ],
+        cache_dir=tmp_path / "visual",
+        understanding_config={},
+    )
+
+    result = index["missing-range"]
+    assert result["analysis_status"] == "missing"
+    assert result["analysis_failure_type"] == "invalid_segment"
+    assert "src_video is empty" in result["analysis_error"]
+    assert "invalid time range" in result["analysis_error"]
+
+
+def test_build_visual_index_preserves_segment_failure_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"video")
+
+    def fail_extract(*_args, **_kwargs):
+        raise RuntimeError("ffmpeg clip extraction failed for broken-segment")
+
+    monkeypatch.setattr("vcut.manual.understanding.extract_segment_clip", fail_extract)
+
+    index = build_visual_index(
+        [
+            {
+                "segment_id": "broken-segment",
+                "src_video": str(source),
+                "start": 0.0,
+                "end": 2.0,
+            }
+        ],
+        cache_dir=tmp_path / "visual",
+        understanding_config={},
+    )
+
+    result = index["broken-segment"]
+    assert result["analysis_status"] == "failed"
+    assert result["analysis_failure_type"] == "clip_extraction"
+    assert "ffmpeg clip extraction failed" in result["analysis_error"]
+
+
+def test_build_visual_index_stops_after_unsupported_model_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"video")
+    calls = 0
+
+    def fake_extract(*_args, **_kwargs):
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"clip")
+        return str(clip)
+
+    def fail_model(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("Video understanding API error: Unsupported model old-model")
+
+    monkeypatch.setattr("vcut.manual.understanding.extract_segment_clip", fake_extract)
+    monkeypatch.setattr("vcut.manual.understanding.describe_video_segment", fail_model)
+
+    with pytest.raises(RuntimeError, match="model is unsupported"):
+        build_visual_index(
+            [
+                {"segment_id": "first", "src_video": str(source), "start": 0.0, "end": 1.0},
+                {"segment_id": "second", "src_video": str(source), "start": 1.0, "end": 2.0},
+            ],
+            cache_dir=tmp_path / "visual",
+            understanding_config={},
+        )
+
+    assert calls == 1
+
+
+def test_build_visual_index_does_not_reuse_legacy_cache_without_success_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"video")
+    cache_dir = tmp_path / "visual"
+    cache_dir.mkdir()
+    (cache_dir / "legacy_visual.json").write_text(
+        '{"visual_energy":"medium","_fingerprint":{"id":"same"}}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "vcut.manual.understanding._segment_fingerprint",
+        lambda *_args, **_kwargs: {"id": "same"},
+    )
+
+    def fail_extract(*_args, **_kwargs):
+        raise RuntimeError("reanalysis attempted")
+
+    monkeypatch.setattr("vcut.manual.understanding.extract_segment_clip", fail_extract)
+
+    index = build_visual_index(
+        [
+            {
+                "segment_id": "legacy",
+                "src_video": str(source),
+                "start": 0.0,
+                "end": 2.0,
+            }
+        ],
+        cache_dir=cache_dir,
+        understanding_config={},
+    )
+
+    assert index["legacy"]["analysis_status"] == "failed"
+    assert index["legacy"]["analysis_error"] == "reanalysis attempted"

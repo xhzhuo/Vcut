@@ -15,7 +15,7 @@ def _detail_for(request: Request, error: dict) -> str:
         return message.removeprefix("Value error, ")
     if path == "/api/tasks":
         if field == "variants":
-            return "生成变体数量必须是数字"
+            return "生成版本数量必须是数字"
         if field == "labels":
             return "缺少 labels 参数"
     if path.endswith("/auto-slice/result") and field == "segments":

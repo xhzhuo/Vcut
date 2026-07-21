@@ -3,9 +3,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VCut - AI 视频剪辑</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v=__STATIC_VERSION__">
 </head>
 <body>
 <div class="toast-stack" id="toast-stack"></div>
@@ -40,21 +39,59 @@
 
 <!-- Main App -->
 <div id="app">
-<div class="card">
-  <div style="display:flex; align-items:center; justify-content:space-between;">
-    <div>
-      <h1>VCut</h1>
-      <p class="subtitle">AI 驱动的自动视频剪辑</p>
+<div class="app-shell">
+  <aside class="app-sidebar">
+    <div class="brand-lockup">
+      <div class="brand-mark" aria-hidden="true">V</div>
+      <div>
+        <h1>VCut</h1>
+        <p>AI 视频剪辑工作台</p>
+      </div>
     </div>
-    <button class="logout-btn" id="logout-btn" style="display:none;" onclick="doLogout()">登出</button>
-  </div>
 
-  <div class="tabs">
-    <button class="tab active" data-page="edit" onclick="switchTab('edit')">剪辑</button>
-    <button class="tab" data-page="auto-slice" onclick="switchTab('auto-slice')">自动切片</button>
-    <button class="tab" data-page="manage" onclick="switchTab('manage')">素材管理</button>
-    <button class="tab" data-page="output" onclick="switchTab('output')">成品管理</button>
-  </div>
+    <nav class="tabs" aria-label="主要工作区">
+      <button class="tab active" data-page="edit" onclick="switchTab('edit')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 12.5-4.8 6.1a2.2 2.2 0 1 0 3.5 2.7l4.8-6.1M15.5 12.5l4.8 6.1a2.2 2.2 0 1 1-3.5 2.7L6.1 7.7A2.2 2.2 0 1 1 9.6 5l2.4 3 2.4-3a2.2 2.2 0 1 1 3.5 2.7l-2 2.5"/></svg>
+        <span>剪辑</span>
+      </button>
+      <button class="tab" data-page="auto-slice" onclick="switchTab('auto-slice')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>自动切片</span>
+      </button>
+      <button class="tab" data-page="manage" onclick="switchTab('manage')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5h7l2-2h9v14H3z"/></svg>
+        <span>素材管理</span>
+      </button>
+      <button class="tab" data-page="output" onclick="switchTab('output')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v12H4zM6 8l2-4h8l2 4M9 12h6"/></svg>
+        <span>成品管理</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-account">
+      <div class="account-row"><span class="account-avatar">本</span><span>本地用户</span></div>
+      <button class="logout-btn" id="logout-btn" style="display:none;" onclick="doLogout()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M14 8l4 4-4 4M8 12h10"/></svg>
+        <span>登出</span>
+      </button>
+    </div>
+  </aside>
+
+  <section class="app-workspace">
+    <header class="workspace-header">
+      <div class="workspace-heading">
+        <h2 id="workspace-title">生成成片</h2>
+        <p id="workspace-subtitle">从已确认的切片方案生成广告混剪初稿</p>
+      </div>
+      <button class="workspace-brand" id="workspace-brand-btn" type="button" onclick="openWorkspaceBrandChooser()">
+        <span class="workspace-brand-label">品牌</span>
+        <strong id="workspace-brand-name">尚未选择</strong>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
+      </button>
+      <div class="engine-status"><span></span><div><strong>本地引擎就绪</strong><small>可以开始处理</small></div></div>
+    </header>
+
+    <main class="workspace-scroll">
 
   <!-- ==================== EDIT PAGE ==================== -->
   <div class="page active" id="page-edit">
@@ -70,26 +107,40 @@
 
     <!-- Step 2: Config -->
     <div class="config-section" id="config-section">
-      <p class="section-title">生成成片</p>
-      <div class="config-summary" id="config-summary"></div>
+      <div class="editor-layout">
+        <div class="editor-primary">
+          <div class="section-heading-row">
+            <div><p class="section-title">品牌与素材概览</p></div>
+            <button class="btn-back" id="back-btn">更换品牌</button>
+          </div>
+          <div class="config-summary" id="config-summary"></div>
 
-      <div class="form-group">
-        <label>标签顺序（拖拽排序）</label>
-        <div class="label-tags" id="label-tags"></div>
-      </div>
+          <div class="form-group form-band">
+            <label>标签顺序（拖拽排序）</label>
+            <div class="field-help">按照成片逻辑调整各段顺序，生成时将按当前顺序拼接。</div>
+            <div class="label-tags" id="label-tags"></div>
+          </div>
 
-      <div class="form-group">
-        <label>生成变体数量</label>
-        <input class="form-input" id="variants-input" type="number" min="1" max="10" value="1">
-      </div>
+          <div class="form-group form-band compact-field">
+            <label>生成版本数量</label>
+            <div class="field-help">并行生成多个成片版本以供挑选。</div>
+            <div class="number-stepper">
+              <button type="button" aria-label="减少版本数量" onclick="adjustVariants(-1)">−</button>
+              <input class="form-input" id="variants-input" type="number" min="1" max="10" value="1">
+              <button type="button" aria-label="增加版本数量" onclick="adjustVariants(1)">+</button>
+              <span>个版本</span>
+            </div>
+          </div>
 
-      <div class="form-group">
-        <label>剪辑目标</label>
-        <textarea class="form-input" id="goal-input" rows="3" placeholder="描述剪辑目标，例如：突出产品卖点的15秒短视频，台词衔接自然"></textarea>
-      </div>
+          <div class="form-group form-band">
+            <label>剪辑目标</label>
+            <div class="field-help">描述本次成片希望突出的内容、语气或收束方式。</div>
+            <textarea class="form-input" id="goal-input" rows="3" maxlength="500" placeholder="描述剪辑目标，例如：突出产品卖点，台词衔接自然，结尾完成品牌收束"></textarea>
+            <div class="field-counter"><span id="goal-char-count">0</span> / 500</div>
+          </div>
 
-      <button class="advanced-toggle" id="advanced-toggle" type="button" onclick="toggleAdvancedSettings()">使用高级设置</button>
-      <div class="advanced-panel" id="advanced-panel">
+          <button class="advanced-toggle" id="advanced-toggle" type="button" onclick="toggleAdvancedSettings()">高级设置（可选）</button>
+          <div class="advanced-panel" id="advanced-panel">
         <div class="form-group">
           <label>目标预设</label>
           <select class="form-input" id="prompt-select" onchange="applyPrompt()">
@@ -98,82 +149,133 @@
         </div>
 
         <div class="form-group">
-          <label>成片检查标准</label>
+          <label>内容审核标准</label>
           <div class="button-row" style="margin-bottom:8px;">
             <select class="form-input" id="review-criteria-select" style="flex:1; min-width:220px;" onchange="applyReviewCriteria()">
-              <option value="">默认检查标准</option>
+              <option value="">默认内容审核标准</option>
             </select>
             <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="resetReviewCriteria()">恢复默认</button>
             <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" type="button" onclick="saveCurrentReviewCriteria()">保存为预设</button>
             <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="updateCurrentReviewCriteria()">更新预设</button>
             <button class="btn-sm" style="background:#3a1f1f;color:#ff8a8a;" type="button" onclick="deleteCurrentReviewCriteria()">删除预设</button>
           </div>
-          <textarea class="form-input" id="review-criteria-input" rows="7" placeholder="填写成片检查标准，例如：1. 相邻片段在台词、情绪和画面上都应该自然衔接。"></textarea>
+          <textarea class="form-input" id="review-criteria-input" rows="7" placeholder="填写内容审核标准，例如：1. 相邻片段在台词、情绪和画面上都应该自然衔接。"></textarea>
+          <div class="form-help">这里控制 Reviewer 对内容的判断；黑场、冻结、静音和媒体规格由程序在视频生成后自动检查。</div>
           <div id="review-criteria-status" style="color:#888; font-size:12px; margin-top:6px;"></div>
         </div>
-      </div>
-
-      <div class="form-group" style="display:flex; align-items:center; gap:10px;">
-        <label class="toggle-switch">
-          <input type="checkbox" id="unique-src-toggle">
-          <span class="toggle-slider"></span>
-        </label>
-        <div>
-          <label for="unique-src-toggle" style="margin:0; cursor:pointer;">每个标签来自不同视频来源</label>
-          <div style="color:#888; font-size:12px; margin-top:4px;">关闭后，多方案优化仍会限制单一来源最多占一半。</div>
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label>选片方式</label>
-        <div class="mode-selector" id="selection-mode-selector">
-          <div class="mode-option active" data-value="standard" onclick="selectMode(this)">
-            <div class="mode-icon">⚡</div>
-            <div class="mode-label">标准选片</div>
-            <div class="mode-desc">单方案选择与审核，速度更快</div>
           </div>
-          <div class="mode-option" data-value="optimized" onclick="selectMode(this)">
-            <div class="mode-icon">✨</div>
-            <div class="mode-label">多方案优化</div>
-            <div class="mode-desc">生成、修复并横向择优，耗时与 API 用量更高</div>
-          </div>
-        </div>
-      </div>
 
-      <div class="form-group">
-        <label>生成模式</label>
-        <div class="mode-selector" id="mode-selector">
-          <div class="mode-option active" data-value="asr" onclick="selectMode(this)">
-            <div class="mode-icon">🎤</div>
-            <div class="mode-label">ASR</div>
-            <div class="mode-desc">语音转文字，速度快</div>
+          <div class="form-group source-rule-row">
+            <label class="toggle-switch">
+              <input type="checkbox" id="unique-src-toggle">
+              <span class="toggle-slider"></span>
+            </label>
+            <div>
+              <label for="unique-src-toggle" style="margin:0; cursor:pointer;">每个标签来自不同视频来源</label>
+              <div class="form-help">关闭：允许局部复用来源，但多段结果不能全部同源。开启：每个标签必须来自不同来源。</div>
+            </div>
           </div>
-          <div class="mode-option" data-value="asr+visual" onclick="selectMode(this)">
-            <div class="mode-icon">🎬</div>
-            <div class="mode-label">ASR + 视频理解</div>
-            <div class="mode-desc">画面分析 + 语音，更精准</div>
+
+          <div class="form-help selection-note">选片固定使用标准流程：程序硬检查 + Reviewer；失败时最多完整重选一次。</div>
+
+          <div class="form-group form-band">
+            <label>生成模式</label>
+            <div class="field-help">选择 AI 分析方式，不同模式会影响处理时间与 API 用量。</div>
+            <div class="mode-selector" id="mode-selector">
+              <div class="mode-option active" data-value="asr" onclick="selectMode(this)">
+                <div class="mode-radio" aria-hidden="true"></div>
+                <div><div class="mode-label">ASR</div><div class="mode-desc">只分析语音，速度和成本较低（当前默认）</div></div>
+              </div>
+              <div class="mode-option" data-value="asr+visual" onclick="selectMode(this)">
+                <div class="mode-radio" aria-hidden="true"></div>
+                <div><div class="mode-label">ASR + 视频理解</div><div class="mode-desc">同时分析画面和语音；耗时与 API 用量更高，效果待真实素材验证</div></div>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
 
-      <button class="btn btn-primary" id="start-btn">开始生成成片</button>
-      <button class="btn-back" id="back-btn">返回选择品牌</button>
+        <aside class="generation-aside" aria-label="本次生成摘要">
+          <h3>本次生成</h3>
+          <dl class="generation-summary">
+            <div><dt>品牌</dt><dd id="generation-brand">尚未选择</dd></div>
+            <div><dt>素材行数</dt><dd id="generation-material-count">—</dd></div>
+            <div class="summary-stack"><dt>标签顺序</dt><dd id="generation-labels">—</dd></div>
+            <div><dt>生成版本数量</dt><dd id="generation-variants">1 个版本</dd></div>
+            <div><dt>生成模式</dt><dd id="generation-mode">ASR</dd></div>
+            <div><dt>剪辑目标</dt><dd id="generation-goal">未填写</dd></div>
+          </dl>
+          <button class="btn btn-primary" id="start-btn"><span aria-hidden="true">▶</span>开始生成成片</button>
+          <p class="aside-help">提交后可以实时查看识别、选片、渲染和成片检查进度。</p>
+        </aside>
+      </div>
     </div>
 
     <!-- Step 3: Running -->
     <div class="progress-section" id="progress-section">
-      <p class="section-title" id="progress-title">正在剪辑</p>
-      <div class="stages">
-        <span class="stage-tag" data-stage="starting">准备中</span>
-        <span class="stage-tag" data-stage="segments">整理素材</span>
-        <span class="stage-tag" data-stage="transcripts">识别内容</span>
-        <span class="stage-tag" data-stage="visual">理解画面</span>
-        <span class="stage-tag" data-stage="strategy">挑选片段</span>
-        <span class="stage-tag" data-stage="render">生成视频</span>
+      <div class="progress-heading">
+        <div>
+          <p class="section-title" id="progress-title">正在剪辑</p>
+          <p class="section-description">系统正在按标签顺序分析素材并生成成片，请保持页面开启。</p>
+        </div>
+        <div class="progress-total" aria-label="总体进度">
+          <strong id="progress-percent">0%</strong>
+          <span>总体进度</span>
+        </div>
       </div>
-      <div class="progress-bar-bg"><div class="progress-bar" id="progress-bar"></div></div>
-      <div class="stage-text" id="stage-text">准备中...</div>
-      <button class="btn-abort" id="abort-btn" onclick="abortTask()">中止剪辑</button>
+
+      <div class="progress-layout">
+        <section class="progress-main" aria-label="剪辑进度">
+          <div class="current-stage-panel">
+            <span class="stage-pulse" aria-hidden="true"></span>
+            <div>
+              <span class="current-stage-label">当前阶段</span>
+              <h3 id="progress-stage-heading">准备生成任务</h3>
+              <div class="stage-text" id="stage-text">正在准备生成任务...</div>
+            </div>
+          </div>
+
+          <div class="progress-meter">
+            <div class="progress-meter-labels"><span>任务已开始</span><span>成片检查完成</span></div>
+            <div class="progress-bar-bg" role="progressbar" aria-label="成片生成进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="progress-bar" id="progress-bar"></div>
+            </div>
+          </div>
+
+          <div class="progress-stages stages" aria-label="处理阶段">
+            <span class="stage-tag" data-stage="starting">准备中</span>
+            <span class="stage-tag" data-stage="segments">整理素材</span>
+            <span class="stage-tag" data-stage="transcripts">识别内容</span>
+            <span class="stage-tag" data-stage="visual">理解画面</span>
+            <span class="stage-tag" data-stage="strategy">挑选片段</span>
+            <span class="stage-tag" data-stage="render">生成视频</span>
+            <span class="stage-tag" data-stage="quality">检查成片</span>
+          </div>
+
+          <div class="progress-note">
+            <span aria-hidden="true"></span>
+            <div><strong id="progress-note-title">本地处理进行中</strong><p id="progress-note-text">可以切换到其他工作区查看素材，但请不要关闭 VCut 服务。</p></div>
+          </div>
+        </section>
+
+        <aside class="progress-aside" aria-label="任务摘要">
+          <div>
+            <h3>任务摘要</h3>
+            <p>本次提交的生成设置</p>
+          </div>
+          <dl class="progress-summary">
+            <div><dt>品牌</dt><dd id="progress-brand">—</dd></div>
+            <div><dt>素材行数</dt><dd id="progress-material-count">—</dd></div>
+            <div><dt>生成版本</dt><dd id="progress-variants">—</dd></div>
+            <div><dt>分析模式</dt><dd id="progress-mode">—</dd></div>
+            <div class="summary-stack"><dt>标签顺序</dt><dd id="progress-labels">—</dd></div>
+            <div><dt>任务编号</dt><dd id="progress-task-id">—</dd></div>
+          </dl>
+          <div class="progress-aside-actions">
+            <button class="btn-abort" id="abort-btn" onclick="abortTask()">中止剪辑</button>
+            <p id="abort-help">中止任务不会删除已上传的素材，也不会保留未完成成片。</p>
+          </div>
+        </aside>
+      </div>
     </div>
 
     <!-- Step 4: Done -->
@@ -181,6 +283,11 @@
       <div class="done-icon">&#10003;</div>
       <p style="font-size:18px; font-weight:600; margin-bottom:8px;">剪辑完成</p>
       <p style="color:#888; font-size:14px; margin-bottom:16px;" id="done-info"></p>
+      <div class="quality-evidence">
+        <div class="quality-check-item"><span aria-hidden="true">&#10003;</span><strong>内容审核已通过</strong></div>
+        <div class="quality-check-item"><span aria-hidden="true">&#10003;</span><strong>成片技术检查已通过</strong></div>
+        <div class="quality-records" id="quality-records"></div>
+      </div>
       <div id="download-list"></div>
       <br>
       <button class="btn-retry" onclick="resetUI()">继续剪辑</button>
@@ -209,17 +316,28 @@
     </div>
 
     <div class="config-section" id="auto-slice-config-section">
-      <p class="section-title">自动切片定义</p>
-      <div class="config-summary" id="auto-slice-summary"></div>
-      <div class="slice-toolbar">
-        <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" type="button" onclick="addDefaultSliceLabels()">使用默认模板</button>
-        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="addSliceLabel()">新增标签</button>
-        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="saveSliceProfile()">保存定义</button>
+      <div class="section-heading-row">
+        <div><p class="section-title">自动切片定义</p><p class="section-description">按标签定义候选片段的内容与边界</p></div>
+        <button class="btn-back" type="button" onclick="resetAutoSlicePage()">更换品牌</button>
       </div>
-      <div class="slice-label-list" id="slice-label-list"></div>
-      <div class="button-row" style="margin-top:12px;">
-        <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" id="auto-slice-start-btn" type="button" onclick="startAutoSlice()">生成切片方案</button>
-        <button class="btn-sm" style="background:#333;color:#ccc;" type="button" onclick="resetAutoSlicePage()">返回选择品牌</button>
+      <div class="config-summary" id="auto-slice-summary"></div>
+      <div class="slice-workbench">
+        <aside class="slice-catalog">
+          <div class="slice-catalog-head"><strong>标签列表</strong><span id="slice-label-count">0 个</span></div>
+          <div class="slice-toolbar">
+            <button class="btn-sm btn-primary" type="button" onclick="addDefaultSliceLabels()">默认模板</button>
+            <button class="btn-sm" type="button" onclick="addSliceLabel()">新增标签</button>
+          </div>
+          <div class="slice-label-list" id="slice-label-list"></div>
+        </aside>
+        <section class="slice-editor-pane">
+          <div class="slice-editor-empty" id="slice-editor-empty">选择一个标签开始编辑，或新增标签。</div>
+          <div id="slice-label-editor"></div>
+          <div class="slice-editor-actions">
+            <button class="btn-sm" type="button" onclick="saveSliceProfile()">保存定义</button>
+            <button class="btn-sm btn-primary" id="auto-slice-start-btn" type="button" onclick="startAutoSlice()">生成切片方案</button>
+          </div>
+        </section>
       </div>
 
       <div class="slice-result-panel" id="auto-slice-progress-panel">
@@ -258,34 +376,48 @@
   </div>
   <!-- ==================== MANAGE PAGE ==================== -->
   <div class="page" id="page-manage">
-    <p class="section-title">素材管理</p>
-    <div class="storage-bar" id="storage-inputs"></div>
-
-    <div class="new-brand-row">
-      <input id="new-brand-input" type="text" placeholder="输入新品牌名称">
-      <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" onclick="createBrand()">创建</button>
+    <div class="section-heading-row">
+      <div><p class="section-title">素材管理</p><p class="section-description">管理品牌、原始视频、切片方案和目标预设</p></div>
+    </div>
+    <div class="management-toolbar">
+      <div class="storage-bar" id="storage-inputs"></div>
+      <div class="new-brand-row">
+        <input id="new-brand-input" type="text" placeholder="输入新品牌名称">
+        <button class="btn-sm btn-primary" onclick="createBrand()">创建品牌</button>
+      </div>
     </div>
 
+    <div class="list-heading"><span>品牌</span><span>素材与操作</span></div>
     <div class="brand-list" id="manage-brand-list"></div>
   </div>
 
   <!-- ==================== OUTPUT PAGE ==================== -->
   <div class="page" id="page-output">
-    <p class="section-title">成品管理</p>
-    <div class="storage-bar" id="storage-output"></div>
-    <select class="brand-select" id="output-brand-select" onchange="loadOutputs()">
-      <option value="">选择品牌查看成品</option>
-    </select>
+    <div class="section-heading-row">
+      <div><p class="section-title">成品管理</p><p class="section-description">查看、下载、重命名和评价已经生成的成片</p></div>
+    </div>
+    <div class="management-toolbar output-toolbar">
+      <div class="storage-bar" id="storage-output"></div>
+      <select class="brand-select" id="output-brand-select" onchange="loadOutputs(); updateWorkspaceChrome('output')">
+        <option value="">选择品牌查看成品</option>
+      </select>
+    </div>
     <div id="output-list"></div>
   </div>
 
+    </main>
+    <footer class="workspace-footer">
+      <span><i></i>本地处理引擎就绪</span>
+      <span>所有处理均在本地完成，不会上传任何数据。</span>
+    </footer>
+  </section>
 </div>
 </div><!-- /app -->
 
-<script src="/static/core.js"></script>
-<script src="/static/manual.js"></script>
-<script src="/static/auto-slice.js"></script>
-<script src="/static/manage.js"></script>
-<script src="/static/outputs.js"></script>
+<script src="/static/core.js?v=__STATIC_VERSION__"></script>
+<script src="/static/manual.js?v=__STATIC_VERSION__"></script>
+<script src="/static/auto-slice.js?v=__STATIC_VERSION__"></script>
+<script src="/static/manage.js?v=__STATIC_VERSION__"></script>
+<script src="/static/outputs.js?v=__STATIC_VERSION__"></script>
 </body>
 </html>

@@ -37,7 +37,7 @@ class TaskCreateRequest(ApiModel):
         try:
             return int(value)
         except (TypeError, ValueError):
-            raise ValueError("生成变体数量必须是数字") from None
+            raise ValueError("生成版本数量必须是数字") from None
 
 
 class SliceProfileRequest(ApiModel):

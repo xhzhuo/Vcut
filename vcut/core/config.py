@@ -13,7 +13,7 @@ from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
 
 DEFAULT_MODEL_NAMES: dict[str, str] = {
     "asr": "bigmodel",
-    "understanding": "mimo-v2-omni",
+    "understanding": "mimo-v2.5",
     "strategy": "mimo-v2.5-pro",
 }
 
@@ -125,6 +125,21 @@ DEFAULT_CONFIG: dict = {
         "concat_stream_copy": False,
         "overwrite": True,
         "cleanup_on_success": True,
+        "quality": {
+            "require_audio": True,
+            "min_file_size_bytes": 1024,
+            "duration_tolerance_seconds": 1.0,
+            "duration_tolerance_ratio": 0.08,
+            "max_black_seconds": 3.0,
+            "max_freeze_seconds": 5.0,
+            "max_silence_seconds": 5.0,
+            "min_max_volume_db": -45.0,
+            "black_pixel_threshold": 0.10,
+            "black_picture_ratio": 0.98,
+            "freeze_noise_db": -50.0,
+            "silence_noise_db": -50.0,
+            "fps_tolerance": 0.5,
+        },
     },
 }
 

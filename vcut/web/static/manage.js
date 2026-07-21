@@ -234,7 +234,7 @@ function renderPromptPanel(brand, prompts) {
   html += `
     <div style="margin-top:10px; border-top:1px solid rgba(255,255,255,0.06); padding-top:10px;">
       <div style="font-size:13px; color:#aaa; margin-bottom:8px;">添加目标预设</div>
-      <input class="form-input" data-role="new-prompt-name" placeholder="名称，例如：15秒卖点短视频" style="margin-bottom:6px;">
+      <input class="form-input" data-role="new-prompt-name" placeholder="名称，例如：卖点突出型广告" style="margin-bottom:6px;">
       <textarea class="form-input" data-role="new-prompt-content" rows="3" placeholder="目标内容" style="margin-bottom:6px;"></textarea>
       <button class="btn-sm btn-primary" style="background:#4a9eff;color:#fff;" onclick='addPrompt(${jsArg(brand)})'>添加</button>
     </div>`;
@@ -387,7 +387,7 @@ function applyPrompt() {
 
 async function loadReviewCriteria() {
   const status = document.getElementById('review-criteria-status');
-  if (status) status.textContent = '正在加载默认检查标准...';
+  if (status) status.textContent = '正在加载默认内容审核标准...';
   try {
     const resp = await fetch('/api/review/criteria');
     if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '加载失败'); }
@@ -406,10 +406,10 @@ async function loadReviewCriteria() {
       sel.value = defaultItem.id;
       document.getElementById('review-criteria-input').value = defaultItem.content;
     }
-    if (status) status.textContent = `已加载 ${brandReviewCriteria.length} 个检查标准`;
+    if (status) status.textContent = `已加载 ${brandReviewCriteria.length} 个内容审核标准`;
   } catch (e) {
     console.error('loadReviewCriteria failed', e);
-    if (status) status.textContent = '检查标准加载失败，请稍后重试。';
+    if (status) status.textContent = '内容审核标准加载失败，请稍后重试。';
   }
 }
 
@@ -427,8 +427,8 @@ function resetReviewCriteria() {
 
 async function saveCurrentReviewCriteria() {
   const content = document.getElementById('review-criteria-input').value.trim();
-  if (!content) { showToast('检查标准不能为空。', 'error'); return; }
-  const name = await askText('保存检查标准', '给这套检查标准起一个名称，后续可以直接复用。', '例如：高连贯性广告审核');
+  if (!content) { showToast('内容审核标准不能为空。', 'error'); return; }
+  const name = await askText('保存内容审核标准', '给这套内容审核标准起一个名称，后续可以直接复用。', '例如：高连贯性广告审核');
   if (!name || !name.trim()) return;
   try {
     const resp = await fetch('/api/review/criteria', {
@@ -441,7 +441,7 @@ async function saveCurrentReviewCriteria() {
     await loadReviewCriteria();
     document.getElementById('review-criteria-select').value = saved.id;
     applyReviewCriteria();
-    showToast('检查标准已保存');
+    showToast('内容审核标准已保存');
   } catch (e) { showToast(failMessage('save'), 'error'); }
 }
 
@@ -449,11 +449,11 @@ async function updateCurrentReviewCriteria() {
   const pid = document.getElementById('review-criteria-select').value;
   const item = brandReviewCriteria.find(x => x.id === pid);
   if (!item || item.readonly || pid === '__default__') {
-    showToast('默认检查标准不能更新，请先保存为新的预设。', 'error');
+    showToast('默认内容审核标准不能更新，请先保存为新的预设。', 'error');
     return;
   }
   const content = document.getElementById('review-criteria-input').value.trim();
-  if (!content) { showToast('检查标准不能为空。', 'error'); return; }
+  if (!content) { showToast('内容审核标准不能为空。', 'error'); return; }
   try {
     const resp = await fetch(`/api/review/criteria/${pid}`, {
       method: 'PUT',
@@ -464,7 +464,7 @@ async function updateCurrentReviewCriteria() {
     await loadReviewCriteria();
     document.getElementById('review-criteria-select').value = pid;
     applyReviewCriteria();
-    showToast('检查标准已更新');
+    showToast('内容审核标准已更新');
   } catch (e) { showToast(failMessage('save'), 'error'); }
 }
 
@@ -472,14 +472,14 @@ async function deleteCurrentReviewCriteria() {
   const pid = document.getElementById('review-criteria-select').value;
   const item = brandReviewCriteria.find(x => x.id === pid);
   if (!item || item.readonly || pid === '__default__') {
-    showToast('默认检查标准不能删除。', 'error');
+    showToast('默认内容审核标准不能删除。', 'error');
     return;
   }
-  if (!await confirmAction(`确定删除检查标准「${item.name}」吗？`)) return;
+  if (!await confirmAction(`确定删除内容审核标准「${item.name}」吗？`)) return;
   try {
     const resp = await fetch(`/api/review/criteria/${pid}`, { method: 'DELETE' });
     if (!resp.ok) { const err = await resp.json(); throw new Error(err.detail || '删除失败'); }
     await loadReviewCriteria();
-    showToast('检查标准已删除');
+    showToast('内容审核标准已删除');
   } catch (e) { showToast(failMessage('delete'), 'error'); }
 }

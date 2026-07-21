@@ -11,7 +11,7 @@ from collections import Counter
 from typing import Any
 
 from vcut.core.config import DEFAULT_MODEL_NAMES
-from vcut.manual.goal import default_structured_goal, normalize_goal_with_llm
+from vcut.manual.goal import normalize_goal_with_llm
 from vcut.manual.prompt_loader import load_manual_prompt
 from vcut.manual.quality import validate_manual_selection
 from vcut.manual.reviewer import _adjacent_pairs, _segment_summary
@@ -585,6 +585,7 @@ def build_optimized_manual_edit_plans(
     optimizer_config: dict | None = None,
     review_log: list[dict] | None = None,
     optimization_log: list[dict] | None = None,
+    structured_goal: dict | None = None,
 ) -> list[list[dict]]:
     """Build final variants through multi-proposal review, repair, and ranking."""
     if not use_llm:
@@ -634,15 +635,15 @@ def build_optimized_manual_edit_plans(
     model_name, api_key, endpoint = _llm_settings(
         llm_model_name, llm_api_key_env, llm_endpoint
     )
-    try:
+    if structured_goal is None:
         structured_goal = normalize_goal_with_llm(
             llm_goal,
             llm_model_name=llm_model_name,
             llm_api_key_env=llm_api_key_env,
             llm_endpoint=llm_endpoint,
         )
-    except Exception:
-        structured_goal = default_structured_goal(llm_goal)
+    else:
+        structured_goal = dict(structured_goal)
     forbidden = list(used_combinations or [])
     for prior in prior_plans or []:
         forbidden.append([str(item.get("segment_id", "")) for item in prior])
@@ -709,6 +710,8 @@ def build_optimized_manual_edit_plans(
                     labels=normalized_labels,
                     quality_config=quality_config,
                     unique_src_video=unique_src_video,
+                    candidate_segments=segments,
+                    structured_goal=structured_goal,
                 )
                 if issues:
                     raise RuntimeError("Invalid optimized proposal: " + "; ".join(issues))

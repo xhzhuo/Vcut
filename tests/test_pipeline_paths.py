@@ -6,6 +6,7 @@ from pathlib import Path
 
 from vcut.core.pipeline_paths import (
     is_relative_to,
+    partial_output_path,
     resolve_grouped_artifacts_dir,
     variant_output_path,
 )
@@ -83,3 +84,15 @@ class TestVariantOutputPath:
         result = variant_output_path(str(output), 2)
         assert result.endswith("output_002.mp4")
         assert str(tmp_path) in result
+
+    def test_named_version_replaces_version_number(self):
+        result = variant_output_path("品牌_20260719_154322_版本01.mp4", 2)
+        assert result == "品牌_20260719_154322_版本02.mp4"
+
+    def test_named_version_preserves_number_width(self):
+        result = variant_output_path("品牌_20260719_154322_版本001.mp4", 12)
+        assert result == "品牌_20260719_154322_版本012.mp4"
+
+
+def test_partial_output_path_keeps_video_extension() -> None:
+    assert partial_output_path("成品_版本01.mp4") == "成品_版本01.partial.mp4"

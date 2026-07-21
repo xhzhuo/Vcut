@@ -46,7 +46,7 @@ def test_missing_and_invalid_task_fields_keep_400_errors(web_client) -> None:
     assert missing.status_code == 400
     assert missing.json() == {"detail": "品牌名称 不能为空"}
     assert bad_variants.status_code == 400
-    assert bad_variants.json() == {"detail": "生成变体数量必须是数字"}
+    assert bad_variants.json() == {"detail": "生成版本数量必须是数字"}
     assert bad_labels.status_code == 400
     assert bad_labels.json() == {"detail": "缺少 labels 参数"}
 

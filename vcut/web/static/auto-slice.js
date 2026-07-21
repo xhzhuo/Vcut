@@ -1,5 +1,7 @@
 
 // ==================== AUTO SLICE PAGE ====================
+let expandedSliceLabelIndex = 0;
+
 async function loadAutoSliceBrands() {
   const grid = document.getElementById('auto-slice-brand-grid');
   const empty = document.getElementById('auto-slice-no-brands');
@@ -27,6 +29,7 @@ async function loadAutoSliceBrands() {
 
 async function selectAutoSliceBrand(name, cardEl = null) {
   autoSliceBrand = name;
+  updateWorkspaceChrome('auto-slice');
   document.querySelectorAll('#auto-slice-brand-grid .brand-card').forEach(c => c.classList.remove('selected'));
   if (cardEl) cardEl.classList.add('selected');
   document.getElementById('auto-slice-brand-section').style.display = 'none';
@@ -42,6 +45,7 @@ async function selectAutoSliceBrand(name, cardEl = null) {
     if (!profileResp.ok || !defaultsResp.ok) throw new Error('切片定义读取失败');
     autoSliceProfile = await profileResp.json();
     defaultSliceProfile = await defaultsResp.json();
+    expandedSliceLabelIndex = autoSliceProfile.labels?.length ? 0 : null;
     renderSliceProfileForm();
     await loadAutoSliceResult(false);
   } catch (e) {
@@ -54,6 +58,7 @@ async function selectAutoSliceBrand(name, cardEl = null) {
 
 function resetAutoSlicePage() {
   autoSliceBrand = null;
+  updateWorkspaceChrome('auto-slice');
   autoSliceTaskId = null;
   autoSliceSegments = [];
   if (autoSlicePollTimer) clearTimeout(autoSlicePollTimer);
@@ -70,61 +75,135 @@ function addDefaultSliceLabels() {
     return;
   }
   autoSliceProfile = JSON.parse(JSON.stringify(defaultSliceProfile));
+  expandedSliceLabelIndex = autoSliceProfile.labels?.length ? 0 : null;
   renderSliceProfileForm();
 }
 
 function addSliceLabel(label = null) {
+  syncSliceProfileFromForm();
   const next = label || {
     name: '新标签', intent: '', positive_criteria: [], negative_criteria: [],
     boundary_rules: { start: '', end: '' }, duration: { min_seconds: 2, max_seconds: 8 }
   };
   autoSliceProfile.labels = Array.isArray(autoSliceProfile.labels) ? autoSliceProfile.labels : [];
   autoSliceProfile.labels.push(next);
+  expandedSliceLabelIndex = autoSliceProfile.labels.length - 1;
   renderSliceProfileForm();
+  requestAnimationFrame(() => {
+    document.querySelector(`.slice-label-card[data-index="${expandedSliceLabelIndex}"]`)?.scrollIntoView({block: 'nearest'});
+  });
 }
 
-function removeSliceLabel(index) {
+async function removeSliceLabel(index) {
+  syncSliceProfileFromForm();
+  const labelName = autoSliceProfile.labels[index]?.name || `标签 ${index + 1}`;
+  const confirmed = await openModal({
+    title: '删除标签',
+    message: `确定删除“${labelName}”吗？`,
+    confirmText: '删除',
+    danger: true
+  });
+  if (confirmed !== true) return;
   autoSliceProfile.labels.splice(index, 1);
+  if (!autoSliceProfile.labels.length) expandedSliceLabelIndex = null;
+  else expandedSliceLabelIndex = Math.min(index, autoSliceProfile.labels.length - 1);
   renderSliceProfileForm();
 }
 
 function moveSliceLabel(index, delta) {
+  syncSliceProfileFromForm();
   const target = index + delta;
   if (target < 0 || target >= autoSliceProfile.labels.length) return;
   autoSliceProfile.labels.splice(target, 0, autoSliceProfile.labels.splice(index, 1)[0]);
+  expandedSliceLabelIndex = target;
+  renderSliceProfileForm();
+}
+
+function toggleSliceLabel(index) {
+  syncSliceProfileFromForm();
+  expandedSliceLabelIndex = expandedSliceLabelIndex === index ? null : index;
   renderSliceProfileForm();
 }
 
 function renderSliceProfileForm() {
   const list = document.getElementById('slice-label-list');
+  const editor = document.getElementById('slice-label-editor');
+  const empty = document.getElementById('slice-editor-empty');
   const labels = Array.isArray(autoSliceProfile.labels) ? autoSliceProfile.labels : [];
+  document.getElementById('slice-label-count').textContent = `${labels.length} 个`;
   list.innerHTML = labels.map((label, idx) => {
-    const rules = label.boundary_rules || {};
     const duration = label.duration || {};
+    const isExpanded = expandedSliceLabelIndex === idx;
+    const labelName = label.name || `未命名标签 ${idx + 1}`;
+    const intentSummary = label.intent || '尚未填写要找的片段';
+    const minSeconds = Number(duration.min_seconds || 2);
+    const maxSeconds = Number(duration.max_seconds || 8);
     return `
-      <div class="slice-label-card" data-index="${idx}">
+      <div class="slice-label-card${isExpanded ? ' is-expanded' : ''}" data-index="${idx}">
         <div class="slice-label-head">
-          <span class="slice-label-title">标签 ${idx + 1}</span>
-          <div class="button-row">
-            <button class="btn-icon" type="button" onclick="moveSliceLabel(${idx}, -1)">上移</button>
-            <button class="btn-icon" type="button" onclick="moveSliceLabel(${idx}, 1)">下移</button>
-            <button class="btn-icon danger" type="button" onclick="removeSliceLabel(${idx})">删除</button>
+          <button class="slice-label-toggle" type="button" aria-expanded="${isExpanded}" onclick="toggleSliceLabel(${idx})">
+            <span class="slice-label-order">${String(idx + 1).padStart(2, '0')}</span>
+            <span class="slice-label-identity">
+              <span class="slice-label-title">${escapeHtml(labelName)}</span>
+              <span class="slice-label-summary">${escapeHtml(intentSummary)}</span>
+            </span>
+            <span class="slice-duration-chip">${minSeconds}–${maxSeconds} 秒</span>
+          </button>
+          <div class="slice-label-actions">
+            <button class="btn-icon slice-order-btn" type="button" aria-label="上移 ${escapeHtml(labelName)}" title="上移" onclick="moveSliceLabel(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button class="btn-icon slice-order-btn" type="button" aria-label="下移 ${escapeHtml(labelName)}" title="下移" onclick="moveSliceLabel(${idx}, 1)" ${idx === labels.length - 1 ? 'disabled' : ''}>↓</button>
           </div>
         </div>
-        <div class="slice-grid">
-          <div class="form-group"><label>标签名</label><input class="form-input slice-name" value="${escapeHtml(label.name || '')}"></div>
-          <div class="form-group"><label>要找的片段</label><textarea class="form-input slice-intent" rows="2">${escapeHtml(label.intent || '')}</textarea></div>
-          <div class="form-group"><label>必须满足</label><textarea class="form-input slice-positive" rows="3">${escapeHtml((label.positive_criteria || []).join('\n'))}</textarea></div>
-          <div class="form-group"><label>不要选</label><textarea class="form-input slice-negative" rows="3">${escapeHtml((label.negative_criteria || []).join('\n'))}</textarea></div>
-          <div class="form-group"><label>开始边界</label><input class="form-input slice-start-rule" value="${escapeHtml(rules.start || '')}"></div>
-          <div class="form-group"><label>结束边界</label><input class="form-input slice-end-rule" value="${escapeHtml(rules.end || '')}"></div>
-        </div>
-        <div class="slice-range-row" style="margin-top:10px;">
-          <div class="form-group"><label>最短时长</label><input class="form-input slice-min" type="number" min="0.1" step="0.1" value="${Number(duration.min_seconds || 2)}"></div>
-          <div class="form-group"><label>最长时长</label><input class="form-input slice-max" type="number" min="0.1" step="0.1" value="${Number(duration.max_seconds || 8)}"></div>
-        </div>
       </div>`;
-  }).join('') || '<div style="color:#888; font-size:13px; padding:12px 0;">暂无标签，请新增标签或使用默认模板。</div>';
+  }).join('') || '<div class="slice-list-empty">暂无标签，请新增标签或使用默认模板。</div>';
+
+  const activeIndex = Number.isInteger(expandedSliceLabelIndex) ? expandedSliceLabelIndex : null;
+  const activeLabel = activeIndex === null ? null : labels[activeIndex];
+  empty.style.display = activeLabel ? 'none' : 'grid';
+  if (!activeLabel) {
+    editor.innerHTML = '';
+    return;
+  }
+  const rules = activeLabel.boundary_rules || {};
+  const duration = activeLabel.duration || {};
+  const minSeconds = Number(duration.min_seconds || 2);
+  const maxSeconds = Number(duration.max_seconds || 8);
+  editor.innerHTML = `
+        <div class="slice-label-body" data-index="${activeIndex}">
+          <div class="slice-editor-titlebar">
+            <div><span>标签 ${String(activeIndex + 1).padStart(2, '0')}</span><strong>${escapeHtml(activeLabel.name || `未命名标签 ${activeIndex + 1}`)}</strong></div>
+            <button class="btn-icon danger" type="button" onclick="removeSliceLabel(${activeIndex})">删除标签</button>
+          </div>
+          <div class="slice-editor-section">
+            <div class="slice-editor-heading"><strong>匹配要求</strong><span>说明这个标签应该选择什么内容</span></div>
+            <div class="slice-grid">
+              <div class="form-group"><label>标签名</label><input class="form-input slice-name" value="${escapeHtml(activeLabel.name || '')}"></div>
+              <div class="form-group"><label>要找的片段</label><textarea class="form-input slice-intent" rows="2">${escapeHtml(activeLabel.intent || '')}</textarea></div>
+              <div class="form-group"><label>必须满足</label><textarea class="form-input slice-positive" rows="3">${escapeHtml((activeLabel.positive_criteria || []).join('\n'))}</textarea></div>
+              <div class="form-group"><label>不要选</label><textarea class="form-input slice-negative" rows="3">${escapeHtml((activeLabel.negative_criteria || []).join('\n'))}</textarea></div>
+            </div>
+          </div>
+          <details class="slice-advanced">
+            <summary><span><strong>边界与时长</strong><small>精确控制片段从哪里开始、在哪里结束</small></span><span class="slice-advanced-action">展开设置</span></summary>
+            <div class="slice-advanced-body">
+              <div class="slice-grid">
+                <div class="form-group"><label>开始边界</label><input class="form-input slice-start-rule" value="${escapeHtml(rules.start || '')}"></div>
+                <div class="form-group"><label>结束边界</label><input class="form-input slice-end-rule" value="${escapeHtml(rules.end || '')}"></div>
+              </div>
+              <div class="slice-range-row">
+                <div class="form-group"><label>最短时长（秒）</label><input class="form-input slice-min" type="number" min="0.1" step="0.1" value="${minSeconds}"></div>
+                <div class="form-group"><label>最长时长（秒）</label><input class="form-input slice-max" type="number" min="0.1" step="0.1" value="${maxSeconds}"></div>
+              </div>
+            </div>
+          </details>
+        </div>
+      `;
+  editor.querySelectorAll('input, textarea').forEach(control => {
+    control.addEventListener('input', () => {
+      syncSliceProfileFromForm();
+      updateActiveSliceNav();
+    });
+  });
 }
 
 function linesFromText(value) {
@@ -132,21 +211,41 @@ function linesFromText(value) {
 }
 
 function collectSliceProfileFromForm() {
-  const cards = [...document.querySelectorAll('.slice-label-card')];
-  return { labels: cards.map(card => ({
-    name: card.querySelector('.slice-name').value.trim(),
-    intent: card.querySelector('.slice-intent').value.trim(),
-    positive_criteria: linesFromText(card.querySelector('.slice-positive').value),
-    negative_criteria: linesFromText(card.querySelector('.slice-negative').value),
+  syncSliceProfileFromForm();
+  return JSON.parse(JSON.stringify(autoSliceProfile));
+}
+
+function syncSliceProfileFromForm() {
+  const editor = document.querySelector('.slice-label-body[data-index]');
+  if (!editor) return;
+  const index = Number(editor.dataset.index);
+  if (!Number.isInteger(index) || !autoSliceProfile.labels?.[index]) return;
+  autoSliceProfile.labels[index] = {
+    name: editor.querySelector('.slice-name').value.trim(),
+    intent: editor.querySelector('.slice-intent').value.trim(),
+    positive_criteria: linesFromText(editor.querySelector('.slice-positive').value),
+    negative_criteria: linesFromText(editor.querySelector('.slice-negative').value),
     boundary_rules: {
-      start: card.querySelector('.slice-start-rule').value.trim(),
-      end: card.querySelector('.slice-end-rule').value.trim()
+      start: editor.querySelector('.slice-start-rule').value.trim(),
+      end: editor.querySelector('.slice-end-rule').value.trim()
     },
     duration: {
-      min_seconds: Number(card.querySelector('.slice-min').value),
-      max_seconds: Number(card.querySelector('.slice-max').value)
+      min_seconds: Number(editor.querySelector('.slice-min').value),
+      max_seconds: Number(editor.querySelector('.slice-max').value)
     }
-  })) };
+  };
+}
+
+function updateActiveSliceNav() {
+  if (!Number.isInteger(expandedSliceLabelIndex)) return;
+  const label = autoSliceProfile.labels?.[expandedSliceLabelIndex];
+  const card = document.querySelector(`.slice-label-card[data-index="${expandedSliceLabelIndex}"]`);
+  if (!label || !card) return;
+  card.querySelector('.slice-label-title').textContent = label.name || `未命名标签 ${expandedSliceLabelIndex + 1}`;
+  card.querySelector('.slice-label-summary').textContent = label.intent || '尚未填写要找的片段';
+  card.querySelector('.slice-duration-chip').textContent = `${Number(label.duration?.min_seconds || 2)}–${Number(label.duration?.max_seconds || 8)} 秒`;
+  const editorTitle = document.querySelector('.slice-editor-titlebar strong');
+  if (editorTitle) editorTitle.textContent = label.name || `未命名标签 ${expandedSliceLabelIndex + 1}`;
 }
 
 async function saveSliceProfile(showSaved = true) {

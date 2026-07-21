@@ -76,6 +76,46 @@ def _default_visual_fields() -> dict[str, Any]:
         "quality_score": 5,
     }
 
+
+def _visual_result(
+    *,
+    status: str,
+    fields: dict[str, Any] | None = None,
+    failure_type: str = "",
+    error: str = "",
+) -> dict[str, Any]:
+    """Attach an explicit analysis state to a visual description."""
+    result = dict(fields or _default_visual_fields())
+    result["analysis_stage"] = "visual_understanding"
+    result["analysis_status"] = status
+    result["analysis_failure_type"] = str(failure_type or "").strip()
+    result["analysis_error"] = str(error or "").strip()
+    return result
+
+
+def _classify_visual_failure(error: Exception) -> str:
+    detail = str(error).lower()
+    if "api key missing" in detail:
+        return "missing_credential"
+    if "ffmpeg" in detail or "clip extraction" in detail:
+        return "clip_extraction"
+    if "empty content" in detail or "parse visual json" in detail or "missing fields" in detail:
+        return "invalid_response"
+    if any(
+        token in detail
+        for token in ("api request", "api server", "api error", "timeout", "timed out", "connection")
+    ):
+        return "service_request"
+    return "unexpected"
+
+
+def _validate_visual_response(raw: dict) -> None:
+    missing = sorted(set(VISUAL_FIELDS) - set(raw))
+    if missing:
+        raise RuntimeError(
+            "Video understanding response missing fields: " + ", ".join(missing)
+        )
+
 # ── ffmpeg clip extraction ──────────────────────────────────────────────
 
 VISUAL_PROMPT = load_manual_prompt("visual_segment.zh.md")
@@ -362,17 +402,35 @@ def describe_video_segment(clip_path: str, understanding_config: dict) -> dict:
     prompt = str(understanding_config.get("video_prompt") or VISUAL_PROMPT)
 
     data_url = _video_to_data_url(clip_path)
-    response = _call_mimo_video_api(
-        data_url, prompt,
-        api_key=api_key, endpoint=endpoint, model_name=model_name,
-        timeout=timeout, fps=fps, media_resolution=media_resolution,
-    )
-    content = _extract_content_text(response)
-    if not content:
-        raise RuntimeError("Video understanding API returned empty content.")
 
-    raw = _parse_visual_json(content)
-    return _normalize_visual(raw)
+    def _request_and_validate(request_prompt: str) -> dict:
+        response = _call_mimo_video_api(
+            data_url, request_prompt,
+            api_key=api_key, endpoint=endpoint, model_name=model_name,
+            timeout=timeout, fps=fps, media_resolution=media_resolution,
+        )
+        content = _extract_content_text(response)
+        if not content:
+            raise RuntimeError("Video understanding API returned empty content.")
+        parsed = _parse_visual_json(content)
+        _validate_visual_response(parsed)
+        return parsed
+
+    try:
+        raw = _request_and_validate(prompt)
+    except RuntimeError as exc:
+        if _classify_visual_failure(exc) != "invalid_response":
+            raise
+        logger.warning("[understanding] invalid response, retrying strict JSON once: %s", exc)
+        required_fields = ", ".join(VISUAL_FIELDS)
+        retry_prompt = (
+            prompt
+            + "\n\n上一次响应未通过 JSON 协议检查。请重新分析同一个视频，只返回一个合法 JSON object，"
+            + "不要输出 Markdown、解释或前后缀，不得遗漏以下字段："
+            + required_fields
+        )
+        raw = _request_and_validate(retry_prompt)
+    return _visual_result(status="success", fields=_normalize_visual(raw))
 
 
 def build_visual_index(
@@ -407,39 +465,66 @@ def build_visual_index(
             except Exception:
                 pass
         if not segment_id:
+            missing_key = f"__missing_segment_id_{i + 1}"
+            index[missing_key] = _visual_result(
+                status="missing",
+                failure_type="invalid_segment",
+                error=f"Segment row {i + 1} has no segment_id.",
+            )
             continue
 
         src_video = str(segment.get("src_video", "")).strip()
-        start = float(segment.get("start", 0.0))
-        end = float(segment.get("end", 0.0))
-        current_fp = _segment_fingerprint(src_video, start, end, understanding_config)
+        try:
+            start = float(segment.get("start", 0.0))
+            end = float(segment.get("end", 0.0))
+        except (TypeError, ValueError) as exc:
+            index[segment_id] = _visual_result(
+                status="missing",
+                failure_type="invalid_segment",
+                error=f"Segment time range is not numeric: {exc}",
+            )
+            continue
+        if not src_video or end <= start:
+            missing_parts = []
+            if not src_video:
+                missing_parts.append("src_video is empty")
+            if end <= start:
+                missing_parts.append(f"invalid time range {start:.3f}-{end:.3f}")
+            index[segment_id] = _visual_result(
+                status="missing",
+                failure_type="invalid_segment",
+                error="; ".join(missing_parts),
+            )
+            continue
 
-        cache_path = cache_dir / f"{segment_id}_visual.json"
+        try:
+            current_fp = _segment_fingerprint(src_video, start, end, understanding_config)
+            cache_path = cache_dir / f"{segment_id}_visual.json"
 
-        # Reuse cached result if fingerprint matches
-        if cache_path.exists():
-            try:
-                cached = json.loads(cache_path.read_text(encoding="utf-8"))
-                cached_fp = cached.get("_fingerprint")
-                if cached_fp and cached_fp == current_fp:
-                    # Remove internal field before returning
-                    index[segment_id] = {k: v for k, v in cached.items() if k != "_fingerprint"}
-                    logger.debug("[understanding] cache hit: %s", segment_id)
-                    continue
-                else:
-                    # Fingerprint mismatch — delete stale clip so it gets re-extracted
+            # Reuse only successful cached results with a matching fingerprint.
+            if cache_path.exists():
+                try:
+                    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                    cached_fp = cached.get("_fingerprint")
+                    cached_status = str(cached.get("analysis_status", ""))
+                    if cached_fp and cached_fp == current_fp and cached_status == "success":
+                        description = {
+                            k: v for k, v in cached.items() if k != "_fingerprint"
+                        }
+                        description.setdefault("analysis_stage", "visual_understanding")
+                        description.setdefault("analysis_status", "success")
+                        description.setdefault("analysis_failure_type", "")
+                        description.setdefault("analysis_error", "")
+                        index[segment_id] = description
+                        logger.debug("[understanding] cache hit: %s", segment_id)
+                        continue
                     stale_clip = clips_dir / f"{segment_id}.mp4"
                     if stale_clip.exists():
                         stale_clip.unlink()
                     logger.debug("[understanding] cache stale: %s", segment_id)
-            except (json.JSONDecodeError, OSError):
-                pass
+                except (json.JSONDecodeError, OSError):
+                    pass
 
-        if not src_video or end <= start:
-            index[segment_id] = _default_visual_fields()
-            continue
-
-        try:
             clip_path = extract_segment_clip(src_video, start, end, clips_dir, segment_id)
             description = describe_video_segment(clip_path, understanding_config)
 
@@ -468,7 +553,15 @@ def build_visual_index(
             except OSError:
                 pass
             logger.warning("[understanding] failed for %s: %s", segment_id, exc)
-            index[segment_id] = _default_visual_fields()
+            if "unsupported model" in str(exc).lower():
+                raise RuntimeError(
+                    f"Video understanding model is unsupported: {exc}"
+                ) from exc
+            index[segment_id] = _visual_result(
+                status="failed",
+                failure_type=_classify_visual_failure(exc),
+                error=str(exc),
+            )
 
     # Final cleanup: remove clips directory entirely
     if clips_dir.exists():
@@ -490,7 +583,12 @@ def attach_visual_to_segments(
     for segment in segments:
         seg = dict(segment)
         seg["visual_description"] = visual_index.get(
-            str(seg.get("segment_id", "")).strip(), _default_visual_fields()
+            str(seg.get("segment_id", "")).strip(),
+            _visual_result(
+                status="missing",
+                failure_type="missing_result",
+                error="No visual understanding result was produced for this segment.",
+            ),
         )
         enriched.append(seg)
     return enriched

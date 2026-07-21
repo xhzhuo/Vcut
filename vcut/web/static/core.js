@@ -8,6 +8,7 @@ function showApp() {
   document.getElementById('login-page').classList.remove('active');
   document.getElementById('app').classList.add('active');
   document.getElementById('logout-btn').style.display = '';
+  updateWorkspaceChrome(document.querySelector('.tab.active')?.dataset.page || 'edit');
 }
 
 document.getElementById('login-btn').addEventListener('click', async () => {
@@ -112,7 +113,7 @@ function showToast(message, type = 'success') {
 function friendlyError(message) {
   const raw = String(message || '').trim();
   if (!raw) return '操作没有完成，请稍后重试。';
-  if (/变体数量/.test(raw)) return raw;
+  if (/版本数量/.test(raw)) return raw;
   if (/任务丢失|404|server|HTTP|connection|fetch/i.test(raw)) {
     return '当前任务已中断，请重新提交。';
   }
@@ -189,9 +190,45 @@ function toggleAdvancedSettings() {
 }
 
 // ==================== TAB SWITCH ====================
+const workspaceCopy = {
+  edit: ['生成成片', '从已确认的切片方案生成广告混剪初稿'],
+  'auto-slice': ['自动切片', '从原始视频生成可人工复核的候选切片方案'],
+  manage: ['素材管理', '管理品牌、原始视频、切片方案和目标预设'],
+  output: ['成品管理', '查看、下载和评价已经生成的成片']
+};
+
+function updateWorkspaceChrome(page) {
+  const copy = workspaceCopy[page] || workspaceCopy.edit;
+  document.getElementById('workspace-title').textContent = copy[0];
+  document.getElementById('workspace-subtitle').textContent = copy[1];
+  let brand = '尚未选择';
+  if (page === 'edit') brand = selectedBrand || '尚未选择';
+  else if (page === 'auto-slice') brand = autoSliceBrand || '尚未选择';
+  else if (page === 'manage') brand = '全部品牌';
+  else if (page === 'output') brand = document.getElementById('output-brand-select')?.value || '尚未选择';
+  document.getElementById('workspace-brand-name').textContent = brand;
+  document.getElementById('workspace-brand-btn').classList.toggle('has-selection', brand !== '尚未选择');
+}
+
+function openWorkspaceBrandChooser() {
+  const page = document.querySelector('.tab.active')?.dataset.page || 'edit';
+  if (page === 'edit') {
+    showSection('brand');
+    document.getElementById('brand-section')?.scrollIntoView({ block: 'start' });
+  } else if (page === 'auto-slice') {
+    resetAutoSlicePage();
+  } else if (page === 'output') {
+    document.getElementById('output-brand-select')?.focus();
+  } else {
+    document.getElementById('new-brand-input')?.focus();
+  }
+}
+
 function switchTab(page) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.page === page));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+  document.querySelector('.workspace-scroll')?.scrollTo({ top: 0 });
+  updateWorkspaceChrome(page);
   if (page === 'manage') { loadStorage(); loadManageBrands(); }
   else if (page === 'output') { loadStorage(); loadOutputBrandSelect(); }
   else if (page === 'auto-slice') { loadAutoSliceBrands(); }
