@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+
+VERSIONED_OUTPUT_RE = re.compile(r"^(?P<prefix>.+)_版本(?P<number>\d+)$")
 
 
 def workspace_root() -> Path:
@@ -84,4 +88,19 @@ def variant_output_path(output_video: str, index: int) -> str:
     stem = path.stem
     if index <= 1:
         return str(path)
+    versioned = VERSIONED_OUTPUT_RE.fullmatch(stem)
+    if versioned:
+        width = max(2, len(versioned.group("number")))
+        return str(
+            path.with_name(
+                f'{versioned.group("prefix")}_版本{index:0{width}d}{suffix}'
+            )
+        )
     return str(path.with_name(f"{stem}_{index:03d}{suffix}"))
+
+
+def partial_output_path(output_video: str) -> str:
+    """Return a sibling path that cannot be mistaken for a published output."""
+    path = Path(output_video)
+    suffix = path.suffix or ".mp4"
+    return str(path.with_name(f"{path.stem}.partial{suffix}"))

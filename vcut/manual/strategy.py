@@ -5,17 +5,18 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 import unicodedata
 from pathlib import Path
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
 from vcut.core.config import DEFAULT_MODEL_NAMES
-from vcut.manual.goal import default_structured_goal, normalize_goal_with_llm
+from vcut.manual.goal import normalize_goal_with_llm
 from vcut.manual.prompt_loader import load_manual_prompt
-from vcut.manual.quality import validate_manual_selection
+from vcut.manual.quality import (
+    validate_manual_selection,
+    validate_manual_source_feasibility,
+)
 from vcut.manual.reviewer import review_manual_edit_plan
 from vcut.manual.segments import normalize_manual_label
 from vcut.manual.visual_payload import build_visual_payload
@@ -65,31 +66,11 @@ def _build_plan_item(segment: dict, role: str) -> dict:
 
 def _build_plan_from_selected_segments(
     selected: list[dict],
-    *,
-    max_total_duration: float | None,
 ) -> list[dict]:
     plan: list[dict] = []
-    total = 0.0
     for idx, segment in enumerate(selected):
         role = _assign_role(idx, len(selected))
-        item = _build_plan_item(segment, role)
-        if max_total_duration is None:
-            plan.append(item)
-            continue
-
-        duration = float(item["duration"])
-        if total + duration <= max_total_duration:
-            plan.append(item)
-            total += duration
-            continue
-
-        remain = round(max_total_duration - total, 3)
-        if remain <= 0.1:
-            break
-        item["end"] = round(float(item["start"]) + remain, 3)
-        item["duration"] = remain
-        plan.append(item)
-        break
+        plan.append(_build_plan_item(segment, role))
     return plan
 
 
@@ -269,122 +250,7 @@ def _select_with_llm(
         enriched["llm_reason"] = str(record.get("reason", ""))
         selected.append(enriched)
 
-    if unique_src_video:
-        seen_src: dict[str, int] = {}
-        for item in selected:
-            src = str(item.get("src_video", ""))
-            seen_src[src] = seen_src.get(src, 0) + 1
-        duplicates = {src: count for src, count in seen_src.items() if count > 1}
-        if duplicates:
-            detail = ", ".join(f"{src}({count}次)" for src, count in duplicates.items())
-            raise RuntimeError(
-                f"LLM violated unique_src_video constraint. Duplicate src_video: {detail}"
-            )
-
     return selected
-
-
-def _resolve_ffprobe_command() -> str:
-    from vcut.io.ffmpeg_utils import resolve_ffprobe_command
-    return resolve_ffprobe_command()
-
-
-def _probe_duration_seconds(src_video: str) -> float | None:
-    ffprobe = _resolve_ffprobe_command()
-    command = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        src_video,
-    ]
-    try:
-        proc = subprocess.run(
-            command,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return None
-    out = str(proc.stdout or "").strip()
-    if not out:
-        return None
-    try:
-        return float(out)
-    except ValueError:
-        return None
-
-
-def _is_full_single_source_plan(edit_plan: list[dict], duration: float, eps: float = 0.05) -> bool:
-    if not edit_plan:
-        return False
-    sources = {str(item.get("src_video", "")) for item in edit_plan}
-    if len(sources) != 1:
-        return False
-
-    ordered = list(edit_plan)
-    by_start = sorted(ordered, key=lambda item: float(item.get("start", 0.0)))
-    if ordered != by_start:
-        return False
-
-    intervals: list[tuple[float, float]] = []
-    for item in ordered:
-        start = float(item.get("start", 0.0))
-        end = float(item.get("end", 0.0))
-        if end <= start:
-            return False
-        intervals.append((start, end))
-
-    merged: list[list[float]] = []
-    for start, end in intervals:
-        if not merged:
-            merged.append([start, end])
-            continue
-        prev = merged[-1]
-        if start <= prev[1] + eps:
-            prev[1] = max(prev[1], end)
-        else:
-            merged.append([start, end])
-
-    if len(merged) != 1:
-        return False
-    cover_start, cover_end = merged[0]
-    return cover_start <= eps and cover_end >= duration - eps
-
-
-def enforce_not_identical_to_source(
-    edit_plan: list[dict],
-    duration_probe: Callable[[str], float | None] | None = None,
-) -> list[dict]:
-    """Prevent output plan from being effectively identical to one source video."""
-    if not edit_plan:
-        return edit_plan
-    probe = duration_probe or _probe_duration_seconds
-    src_video = str(edit_plan[0].get("src_video", ""))
-    duration = probe(src_video)
-    if duration is None:
-        return edit_plan
-    if not _is_full_single_source_plan(edit_plan, duration):
-        return edit_plan
-
-    adjusted = [dict(item) for item in edit_plan]
-    last = adjusted[-1]
-    start = float(last.get("start", 0.0))
-    end = float(last.get("end", 0.0))
-    trim = min(0.5, max(0.1, (end - start) * 0.2))
-    new_end = round(end - trim, 3)
-    if new_end <= start + 0.05:
-        raise ValueError(
-            "Generated plan is effectively identical to source video and cannot be safely trimmed."
-        )
-    last["end"] = new_end
-    last["duration"] = round(new_end - start, 3)
-    return adjusted
 
 
 def build_manual_edit_plans(
@@ -392,7 +258,6 @@ def build_manual_edit_plans(
     labels: list[str],
     variants: int,
     *,
-    max_total_duration: float | None = None,
     use_llm: bool = False,
     llm_goal: str | None = None,
     llm_model_name: str | None = None,
@@ -405,6 +270,7 @@ def build_manual_edit_plans(
     quality_config: dict | None = None,
     review_config: dict | None = None,
     review_log: list[dict] | None = None,
+    structured_goal: dict | None = None,
 ) -> list[list[dict]]:
     """Build one or more plans using LLM selection and review.
 
@@ -428,24 +294,44 @@ def build_manual_edit_plans(
             "Manual edit plan generation requires LLM selection; deterministic non-LLM selection has been removed."
         )
 
-    try:
+    source_issues = validate_manual_source_feasibility(
+        segments,
+        labels=normalized_labels,
+        unique_src_video=unique_src_video,
+    )
+    if source_issues:
+        raise RuntimeError("MANUAL_SOURCE_INFEASIBLE: " + "; ".join(source_issues))
+
+    if structured_goal is None:
         structured_goal = normalize_goal_with_llm(
             llm_goal,
             llm_model_name=llm_model_name,
             llm_api_key_env=llm_api_key_env,
             llm_endpoint=llm_endpoint,
         )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Goal normalization failed; using default structured goal: %s", exc)
-        structured_goal = default_structured_goal(llm_goal)
+    else:
+        structured_goal = dict(structured_goal)
     avoid_plans: list[list[dict]] = list(prior_plans or [])
     plans: list[list[dict]] = []
     for idx in range(count):
         variant_index = variant_offset + idx
         if use_llm:
-            max_retries = 2
-            last_error = None
-            for attempt in range(max_retries + 1):
+            max_attempts = 2
+            last_error: str | None = None
+            attempted_combinations: set[tuple[str, ...]] = set()
+            forbidden_combinations = {
+                tuple(str(segment_id).strip() for segment_id in combination)
+                for combination in used_combinations or []
+            }
+            for previous_plan in avoid_plans + plans:
+                forbidden_combinations.add(
+                    tuple(str(item.get("segment_id", "")).strip() for item in previous_plan)
+                )
+            for attempt in range(max_attempts):
+                chosen: list[dict] = []
+                plan: list[dict] = []
+                current_stage = "selector"
+                attempt_recorded = False
                 try:
                     feedback = None
                     if last_error:
@@ -456,6 +342,13 @@ def build_manual_edit_plans(
                             "不要让所有标签都来自同一个来源视频，"
                             "并满足任何明确的来源视频唯一性要求。"
                         )
+                    blocked_combinations = [
+                        list(combination)
+                        for combination in sorted(
+                            forbidden_combinations | attempted_combinations
+                        )
+                        if all(combination)
+                    ]
                     chosen = _select_with_llm(
                         segments=segments,
                         labels=normalized_labels,
@@ -464,24 +357,34 @@ def build_manual_edit_plans(
                         llm_model_name=llm_model_name,
                         llm_api_key_env=llm_api_key_env,
                         llm_endpoint=llm_endpoint,
-                        prior_plans=avoid_plans + plans,
+                        prior_plans=None,
                         unique_src_video=unique_src_video,
                         retry_feedback=feedback,
-                        used_combinations=used_combinations,
+                        used_combinations=blocked_combinations,
                     )
+                    combination = tuple(
+                        str(segment.get("segment_id", "")).strip() for segment in chosen
+                    )
+                    current_stage = "program_validation"
+                    if combination in attempted_combinations or combination in forbidden_combinations:
+                        raise ValueError(
+                            "MANUAL_SELECTION_INVALID: 选片组合与本次失败尝试或历史成片重复"
+                        )
+                    attempted_combinations.add(combination)
                     quality_issues = validate_manual_selection(
                         chosen,
                         labels=normalized_labels,
                         quality_config=quality_config,
                         unique_src_video=unique_src_video,
+                        candidate_segments=segments,
+                        structured_goal=structured_goal,
                     )
                     if quality_issues:
-                        raise ValueError("; ".join(quality_issues))
-                    plan = _build_plan_from_selected_segments(
-                        selected=chosen,
-                        max_total_duration=max_total_duration,
-                    )
-                    plan = enforce_not_identical_to_source(plan)
+                        raise ValueError(
+                            "MANUAL_SELECTION_INVALID: " + "; ".join(quality_issues)
+                        )
+                    plan = _build_plan_from_selected_segments(selected=chosen)
+                    current_stage = "reviewer"
                     review = review_manual_edit_plan(
                         selected=chosen,
                         edit_plan=plan,
@@ -493,37 +396,64 @@ def build_manual_edit_plans(
                         llm_api_key_env=llm_api_key_env,
                         llm_endpoint=llm_endpoint,
                     )
+                    approved = bool(review.get("approved", False))
+                    issues = review.get("issues", [])
+                    if isinstance(issues, list):
+                        issue_text = "; ".join(
+                            str(issue) for issue in issues if str(issue).strip()
+                        )
+                    else:
+                        issue_text = str(issues)
+                    review_feedback = str(review.get("retry_feedback", "")).strip()
+                    review_error = review_feedback or issue_text or "LLM reviewer rejected the edit plan."
                     if review_log is not None:
                         review_log.append(
                             {
-                                "status": "approved" if review.get("approved") else "rejected",
+                                "status": "approved" if approved else "rejected",
                                 "variant_index": variant_index,
+                                "attempt_index": attempt + 1,
+                                "stage": "reviewer",
                                 "selected_segment_ids": [
                                     str(segment.get("segment_id", "")) for segment in chosen
                                 ],
                                 "edit_plan": plan,
                                 "review": review,
+                                "error": "" if approved else review_error,
                             }
                         )
-                    if not bool(review.get("approved", False)):
-                        issues = review.get("issues", [])
-                        if isinstance(issues, list):
-                            issue_text = "; ".join(str(issue) for issue in issues if str(issue).strip())
-                        else:
-                            issue_text = str(issues)
-                        feedback = str(review.get("retry_feedback", "")).strip()
-                        raise ValueError(feedback or issue_text or "LLM reviewer rejected the edit plan.")
+                        attempt_recorded = True
+                    if not approved:
+                        raise ValueError(review_error)
                     last_error = None
                     break
                 except Exception as e:  # noqa: BLE001
                     last_error = str(e)
-                    logger.warning("LLM attempt %d/%d failed: %s", attempt + 1, max_retries + 1, e)
-                    if attempt < max_retries:
+                    if review_log is not None and not attempt_recorded:
+                        review_log.append(
+                            {
+                                "status": "rejected",
+                                "variant_index": variant_index,
+                                "attempt_index": attempt + 1,
+                                "stage": current_stage,
+                                "selected_segment_ids": [
+                                    str(segment.get("segment_id", "")) for segment in chosen
+                                ],
+                                "edit_plan": plan,
+                                "error": last_error,
+                            }
+                        )
+                    logger.warning(
+                        "LLM attempt %d/%d failed: %s",
+                        attempt + 1,
+                        max_attempts,
+                        e,
+                    )
+                    if attempt + 1 < max_attempts:
                         logger.info("Retrying with feedback...")
                         continue
-                    logger.error("LLM failed after %d attempts, not falling back.", max_retries + 1)
+                    logger.error("LLM failed after %d attempts, not falling back.", max_attempts)
                     raise RuntimeError(
-                        f"LLM 选片失败（已重试 {max_retries + 1} 次）：{last_error}"
+                        f"LLM 选片失败（共尝试 {max_attempts} 次）：{last_error}"
                     ) from e
         plans.append(plan)
     return plans

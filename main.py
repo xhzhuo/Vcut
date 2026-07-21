@@ -50,12 +50,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="How many variants to render in manual mode.",
     )
     parser.add_argument(
-        "--manual-max-duration",
-        type=float,
-        default=None,
-        help="Optional max total duration for each manual variant in seconds.",
-    )
-    parser.add_argument(
         "--manual-use-asr-llm",
         action="store_true",
         help="Enable ASR + LLM selector in manual mode for coherent transcript flow.",
@@ -79,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--manual-review-criteria",
         default=None,
         help="Optional custom LLM review criteria for manual edit-plan approval.",
+    )
+    parser.add_argument(
+        "--manual-selection-optimizer",
+        action="store_true",
+        help="Enable multi-proposal review and repair for manual fixed-label selection.",
     )
     parser.add_argument(
         "--group-name",
@@ -144,12 +143,12 @@ def main() -> None:
         manual_video_dir=args.manual_video_dir,
         manual_labels=args.labels,
         manual_variants=args.manual_variants,
-        manual_max_duration=args.manual_max_duration,
         manual_use_asr_llm=args.manual_use_asr_llm,
         manual_use_understanding=args.manual_use_understanding,
         manual_goal=args.manual_goal,
         manual_unique_src_video=args.manual_unique_src_video,
         manual_review_criteria=args.manual_review_criteria,
+        manual_selection_optimizer=args.manual_selection_optimizer,
         group_name=args.group_name,
         auto_slice_dir=args.auto_slice_dir,
         slice_profile=args.slice_profile,

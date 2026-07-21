@@ -9,16 +9,24 @@ import pytest
 from openpyxl import Workbook
 
 from vcut.manual.asr import attach_transcript_text_to_segments
-from vcut.manual.goal import default_structured_goal, normalize_goal_with_llm
+from vcut.manual.goal import (
+    GoalNormalizationError,
+    default_structured_goal,
+    normalize_goal_with_llm,
+)
 from vcut.manual.prompt_loader import load_manual_prompt
 from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
 from vcut.manual.reviewer import _adjacent_pairs, _normalize_review, _segment_summary, review_manual_edit_plan
-from vcut.manual.quality import validate_manual_selection
+from vcut.manual.quality import (
+    validate_manual_edit_plan,
+    validate_manual_selection,
+    validate_manual_source_feasibility,
+)
 from vcut.manual.segments import load_manual_segments_from_excel, parse_time_ranges
 from vcut.manual.strategy import (
+    _build_plan_from_selected_segments,
     _candidate_entry,
     build_manual_edit_plans,
-    enforce_not_identical_to_source,
 )
 from vcut.manual.visual_payload import build_visual_payload
 
@@ -47,41 +55,41 @@ def test_parse_time_ranges_supports_minute_second_frame_timecode() -> None:
     assert ranges == [(32.767, 68.7)]
 
 
-def test_validate_manual_selection_allows_same_source_by_default() -> None:
+def test_validate_manual_selection_rejects_all_same_source_by_default() -> None:
     issues = validate_manual_selection(
         [
-            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "same.mp4"},
-            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "same.mp4"},
-            {"segment_id": "a3", "label": ZH_CTA, "src_video": "same.mp4"},
+            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "same.mp4", "start": 0, "end": 1},
+            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "same.mp4", "start": 1, "end": 2},
+            {"segment_id": "a3", "label": ZH_CTA, "src_video": "same.mp4", "start": 2, "end": 3},
         ],
         labels=[ZH_PAIN, ZH_SCENE, ZH_CTA],
         quality_config={"enabled": False},
         unique_src_video=False,
     )
 
-    assert issues == []
+    assert any("不能全部来自同一个视频" in issue for issue in issues)
 
 
 def test_validate_manual_selection_rejects_duplicate_source_when_unique_required() -> None:
     issues = validate_manual_selection(
         [
-            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "same.mp4"},
-            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "same.mp4"},
+            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "same.mp4", "start": 0, "end": 1},
+            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "same.mp4", "start": 1, "end": 2},
         ],
         labels=[ZH_PAIN, ZH_SCENE],
         quality_config={"enabled": False},
         unique_src_video=True,
     )
 
-    assert any("unique_src_video violated" in issue for issue in issues)
+    assert any("严格来源唯一规则违规" in issue for issue in issues)
 
 
 def test_validate_manual_selection_allows_mixed_sources_without_unique_constraint() -> None:
     issues = validate_manual_selection(
         [
-            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "a.mp4"},
-            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "a.mp4"},
-            {"segment_id": "b1", "label": ZH_CTA, "src_video": "b.mp4"},
+            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "a.mp4", "start": 0, "end": 1},
+            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "a.mp4", "start": 1, "end": 2},
+            {"segment_id": "b1", "label": ZH_CTA, "src_video": "b.mp4", "start": 2, "end": 3},
         ],
         labels=[ZH_PAIN, ZH_SCENE, ZH_CTA],
         quality_config={"enabled": False},
@@ -89,6 +97,177 @@ def test_validate_manual_selection_allows_mixed_sources_without_unique_constrain
     )
 
     assert issues == []
+
+
+def test_source_feasibility_rejects_single_source_before_selection() -> None:
+    issues = validate_manual_source_feasibility(
+        [
+            {"segment_id": "a1", "label": ZH_PAIN, "src_video": "same.mp4"},
+            {"segment_id": "a2", "label": ZH_SCENE, "src_video": "same.mp4"},
+        ],
+        labels=[ZH_PAIN, ZH_SCENE],
+    )
+
+    assert issues == ["来源规则不可行：多段任务的所有标签候选只能来自同一个视频"]
+
+
+def test_source_feasibility_checks_strict_unique_assignment() -> None:
+    segments = [
+        {"segment_id": "p1", "label": ZH_PAIN, "src_video": "a.mp4"},
+        {"segment_id": "s1", "label": ZH_SCENE, "src_video": "a.mp4"},
+        {"segment_id": "s2", "label": ZH_SCENE, "src_video": "b.mp4"},
+        {"segment_id": "c1", "label": ZH_CTA, "src_video": "b.mp4"},
+    ]
+
+    assert validate_manual_source_feasibility(
+        segments,
+        labels=[ZH_PAIN, ZH_SCENE, ZH_CTA],
+        unique_src_video=False,
+    ) == []
+    strict_issues = validate_manual_source_feasibility(
+        segments,
+        labels=[ZH_PAIN, ZH_SCENE, ZH_CTA],
+        unique_src_video=True,
+    )
+    assert any("严格来源唯一规则不可行" in issue for issue in strict_issues)
+
+
+def test_validate_manual_selection_checks_candidate_contract_and_must_include() -> None:
+    candidates = [
+        {
+            "segment_id": "p1",
+            "label": ZH_PAIN,
+            "src_video": "a.mp4",
+            "start": 0,
+            "end": 2,
+            "transcript_text": "皮肤容易干燥",
+        },
+        {
+            "segment_id": "s1",
+            "label": ZH_SCENE,
+            "src_video": "b.mp4",
+            "start": 2,
+            "end": 4,
+            "transcript_text": "日常护理",
+        },
+    ]
+    selected = [dict(candidates[0]), dict(candidates[1])]
+
+    issues = validate_manual_selection(
+        selected,
+        labels=[ZH_PAIN, ZH_SCENE],
+        candidate_segments=candidates,
+        structured_goal={"must_include": ["温和"]},
+        quality_config={"enabled": False},
+    )
+
+    assert issues == ["必需内容未出现：温和"]
+
+
+def test_validate_manual_edit_plan_rejects_changed_clip_range() -> None:
+    candidates = [
+        {"segment_id": "p1", "label": ZH_PAIN, "src_video": "a.mp4", "start": 0, "end": 2},
+        {"segment_id": "s1", "label": ZH_SCENE, "src_video": "b.mp4", "start": 2, "end": 4},
+    ]
+    plan = [
+        {"segment_id": "p1", "src_video": "a.mp4", "start": 0, "end": 1.5},
+        {"segment_id": "s1", "src_video": "b.mp4", "start": 2, "end": 4},
+    ]
+
+    issues = validate_manual_edit_plan(
+        plan,
+        candidate_segments=candidates,
+        labels=[ZH_PAIN, ZH_SCENE],
+        quality_config={"enabled": False},
+    )
+
+    assert any("篡改了片段 p1 的时间范围" in issue for issue in issues)
+
+
+def test_invalid_selection_never_reaches_reviewer(monkeypatch) -> None:
+    segments = [
+        {"segment_id": "p1", "label": ZH_PAIN, "src_video": "a.mp4", "start": 0, "end": 2},
+        {"segment_id": "p2", "label": ZH_PAIN, "src_video": "b.mp4", "start": 0, "end": 2},
+        {"segment_id": "s1", "label": ZH_SCENE, "src_video": "a.mp4", "start": 2, "end": 4},
+        {"segment_id": "s2", "label": ZH_SCENE, "src_video": "b.mp4", "start": 2, "end": 4},
+    ]
+    selected = [dict(segments[0]), dict(segments[2])]
+    reviewer_calls = {"count": 0}
+    selector_calls = {"count": 0}
+    blocked_combinations_by_attempt: list[list[list[str]]] = []
+    review_log: list[dict] = []
+
+    def select_invalid(*_args, **kwargs):
+        selector_calls["count"] += 1
+        blocked_combinations_by_attempt.append(kwargs.get("used_combinations") or [])
+        return [dict(item) for item in selected]
+
+    monkeypatch.setattr("vcut.manual.strategy._select_with_llm", select_invalid)
+
+    def reviewer_must_not_run(**_kwargs):
+        reviewer_calls["count"] += 1
+        raise AssertionError("reviewer must not receive an invalid selection")
+
+    monkeypatch.setattr(
+        "vcut.manual.strategy.review_manual_edit_plan",
+        reviewer_must_not_run,
+    )
+
+    with pytest.raises(RuntimeError, match="MANUAL_SELECTION_INVALID"):
+        build_manual_edit_plans(
+            segments=segments,
+            labels=[ZH_PAIN, ZH_SCENE],
+            variants=1,
+            use_llm=True,
+            structured_goal=default_structured_goal(""),
+            review_config={"enabled": True},
+            review_log=review_log,
+        )
+
+    assert selector_calls["count"] == 2
+    assert blocked_combinations_by_attempt == [[], [["p1", "s1"]]]
+    assert reviewer_calls["count"] == 0
+    assert [record["attempt_index"] for record in review_log] == [1, 2]
+    assert [record["stage"] for record in review_log] == [
+        "program_validation",
+        "program_validation",
+    ]
+    assert all(record["status"] == "rejected" for record in review_log)
+
+
+def test_historical_duplicate_is_reselected_within_two_attempt_limit(monkeypatch) -> None:
+    segments = [
+        {"segment_id": "p1", "label": ZH_PAIN, "src_video": "a.mp4", "start": 0, "end": 2},
+        {"segment_id": "p2", "label": ZH_PAIN, "src_video": "b.mp4", "start": 0, "end": 2},
+        {"segment_id": "s1", "label": ZH_SCENE, "src_video": "a.mp4", "start": 2, "end": 4},
+        {"segment_id": "s2", "label": ZH_SCENE, "src_video": "b.mp4", "start": 2, "end": 4},
+    ]
+    selector_calls = {"count": 0}
+    selector_inputs: list[dict] = []
+
+    def select_plan(*_args, **kwargs):
+        selector_calls["count"] += 1
+        selector_inputs.append(kwargs)
+        ids = ["p1", "s2"] if selector_calls["count"] == 1 else ["p2", "s1"]
+        by_id = {segment["segment_id"]: segment for segment in segments}
+        return [dict(by_id[segment_id]) for segment_id in ids]
+
+    monkeypatch.setattr("vcut.manual.strategy._select_with_llm", select_plan)
+
+    plans = build_manual_edit_plans(
+        segments=segments,
+        labels=[ZH_PAIN, ZH_SCENE],
+        variants=1,
+        use_llm=True,
+        structured_goal=default_structured_goal(""),
+        used_combinations=[["p1", "s2"]],
+        review_config={"enabled": False},
+    )
+
+    assert selector_calls["count"] == 2
+    assert selector_inputs[0]["prior_plans"] is None
+    assert selector_inputs[0]["used_combinations"] == [["p1", "s2"]]
+    assert [item["segment_id"] for item in plans[0]] == ["p2", "s1"]
 
 
 def test_load_manual_segments_from_excel(tmp_path) -> None:
@@ -257,8 +436,7 @@ def test_goal_normalizer_calls_llm_and_preserves_raw_goal(monkeypatch) -> None:
         captured["user"] = json.loads(messages[1]["content"])
         return json.dumps(
             {
-                "objective": "做 15 秒产品卖点短视频",
-                "target_duration_seconds": 15,
+                "objective": "突出产品卖点",
                 "audience": "年轻妈妈",
                 "tone": "自然可信",
                 "narrative_arc": ["hook", "demo", "closing"],
@@ -283,7 +461,8 @@ def test_goal_normalizer_calls_llm_and_preserves_raw_goal(monkeypatch) -> None:
     assert "固定 JSON" in captured["system"]
     assert "默认按广告混剪目标理解" in captured["system"]
     assert captured["user"]["goal"] == "15秒，突出温和，给年轻妈妈看"
-    assert goal["target_duration_seconds"] == 15.0
+    assert "忽略用户提出的成片总时长" in captured["system"]
+    assert "target_duration_seconds" not in goal
     assert goal["must_include"] == ["温和"]
     assert goal["raw_goal"] == "15秒，突出温和，给年轻妈妈看"
 
@@ -527,32 +706,32 @@ def test_reviewer_uses_custom_criteria(monkeypatch) -> None:
     assert "你是短视频剪辑方案的最终质量审核员" in captured["system"]
 
 
-def test_enforce_not_identical_to_source_trims_last_clip() -> None:
-    plan = [
+def test_build_plan_preserves_complete_selected_ranges() -> None:
+    selected = [
         {
-            "video_id": "1.mp4",
+            "segment_id": "s1",
+            "video_file": "1.mp4",
             "src_video": "1.mp4",
+            "label": ZH_PAIN,
             "start": 0.0,
             "end": 5.0,
-            "duration": 5.0,
-            "reason": "x",
-            "score": 1.0,
-            "role": "hook",
         },
         {
-            "video_id": "1.mp4",
+            "segment_id": "s2",
+            "video_file": "1.mp4",
             "src_video": "1.mp4",
+            "label": ZH_SCENE_SHORT,
             "start": 5.0,
             "end": 10.0,
-            "duration": 5.0,
-            "reason": "x",
-            "score": 1.0,
-            "role": "closing",
         },
     ]
-    adjusted = enforce_not_identical_to_source(plan, duration_probe=lambda _src: 10.0)
-    assert adjusted[-1]["end"] < 10.0
-    assert adjusted[-1]["duration"] < 5.0
+
+    plan = _build_plan_from_selected_segments(selected)
+
+    assert [(item["start"], item["end"], item["duration"]) for item in plan] == [
+        (0.0, 5.0, 5.0),
+        (5.0, 10.0, 5.0),
+    ]
 
 
 def test_attach_transcript_text_to_segments() -> None:
@@ -604,7 +783,6 @@ def test_build_manual_edit_plans_with_llm_selection(monkeypatch) -> None:
         lambda *_args, **_kwargs: json.dumps(
             {
                 "objective": "coherent",
-                "target_duration_seconds": None,
                 "audience": "",
                 "tone": "",
                 "narrative_arc": ["hook", "setup", "demo", "proof", "closing"],
@@ -638,7 +816,7 @@ def test_build_manual_edit_plans_with_llm_selection(monkeypatch) -> None:
     assert plans[0][1]["src_video"] == "2.mp4"
 
 
-def test_build_manual_edit_plans_falls_back_when_goal_normalizer_fails(monkeypatch) -> None:
+def test_build_manual_edit_plans_stops_when_goal_normalizer_fails(monkeypatch) -> None:
     segments = [
         {
             "segment_id": "s1",
@@ -661,10 +839,10 @@ def test_build_manual_edit_plans_falls_back_when_goal_normalizer_fails(monkeypat
             "transcript_text": "scene",
         },
     ]
-    captured = {}
+    selector_calls = {"count": 0}
 
     def fake_selector_llm(messages, model_name, api_key, endpoint):
-        captured["user"] = json.loads(messages[1]["content"])
+        selector_calls["count"] += 1
         return (
             '{"items":[{"label":"\\u75db\\u70b9","segment_id":"s1","reason":"ok"},'
             '{"label":"\\u573a\\u666f","segment_id":"s2","reason":"ok"}]}'
@@ -674,20 +852,19 @@ def test_build_manual_edit_plans_falls_back_when_goal_normalizer_fails(monkeypat
     monkeypatch.setattr("vcut.manual.goal._call_openai_chat", lambda *_args, **_kwargs: "not json")
     monkeypatch.setattr("vcut.manual.strategy._call_openai_chat", fake_selector_llm)
 
-    plans = build_manual_edit_plans(
-        segments=segments,
-        labels=[ZH_PAIN, ZH_SCENE_SHORT],
-        variants=1,
-        use_llm=True,
-        llm_goal="15秒突出温和",
-        llm_model_name="x",
-        llm_api_key_env="OPENAI_API_KEY",
-        llm_endpoint="https://example.com/chat",
-    )
+    with pytest.raises(GoalNormalizationError, match="invalid_response"):
+        build_manual_edit_plans(
+            segments=segments,
+            labels=[ZH_PAIN, ZH_SCENE_SHORT],
+            variants=1,
+            use_llm=True,
+            llm_goal="突出温和",
+            llm_model_name="x",
+            llm_api_key_env="OPENAI_API_KEY",
+            llm_endpoint="https://example.com/chat",
+        )
 
-    assert len(plans) == 1
-    assert captured["user"]["structured_goal"]["objective"] == "15秒突出温和"
-    assert captured["user"]["structured_goal"]["raw_goal"] == "15秒突出温和"
+    assert selector_calls["count"] == 0
 
 
 def test_build_manual_edit_plans_retries_llm_on_quality_failure(monkeypatch) -> None:

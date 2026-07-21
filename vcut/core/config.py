@@ -13,7 +13,7 @@ from vcut.manual.review_defaults import DEFAULT_REVIEW_CRITERIA_ITEMS_ZH
 
 DEFAULT_MODEL_NAMES: dict[str, str] = {
     "asr": "bigmodel",
-    "understanding": "mimo-v2-omni",
+    "understanding": "mimo-v2.5",
     "strategy": "mimo-v2.5-pro",
 }
 
@@ -50,11 +50,6 @@ DEFAULT_CONFIG: dict = {
     "asr": {
         "model_name": DEFAULT_MODEL_NAMES["asr"],
         "language": "zh",
-        "temperature": 0.0,
-        "beam_size": 5,
-        "best_of": 5,
-        "condition_on_previous_text": True,
-        "initial_prompt": False,
         "text_replacements": {},
         "transcript_json": "transcript.json",
         "transcript_srt": "transcript.srt",
@@ -78,15 +73,11 @@ DEFAULT_CONFIG: dict = {
         "image_detail": "low",
         "local_image_max_side": 768,
         "local_image_jpeg_quality": 60,
-        "prompt_template": "",
     },
     "strategy": {
         "model_name": DEFAULT_MODEL_NAMES["strategy"],
         "api_key_env": DEFAULT_API_CONFIG["strategy"]["api_key_env"],
         "endpoint": DEFAULT_API_CONFIG["strategy"]["endpoint"],
-        "min_clip_duration": 3.0,
-        "max_clip_duration": 30,
-        "edit_plan_json": "edit_plan.json",
         "quality": {
             "enabled": True,
             "duplicate_similarity_threshold": 0.86,
@@ -99,6 +90,16 @@ DEFAULT_CONFIG: dict = {
             "enabled": True,
             "min_score": 85,
             "criteria": DEFAULT_REVIEW_CRITERIA_ITEMS_ZH,
+        },
+        "selection_optimizer": {
+            "enabled": False,
+            "proposal_count": 3,
+            "max_single_repair_rounds": 1,
+            "pair_repair_enabled": True,
+            "early_accept_score": 92,
+            "source_diversity_enabled": True,
+            "max_source_share": 0.5,
+            "fail_when_infeasible": True,
         },
     },
     "auto_slice": {
@@ -124,6 +125,21 @@ DEFAULT_CONFIG: dict = {
         "concat_stream_copy": False,
         "overwrite": True,
         "cleanup_on_success": True,
+        "quality": {
+            "require_audio": True,
+            "min_file_size_bytes": 1024,
+            "duration_tolerance_seconds": 1.0,
+            "duration_tolerance_ratio": 0.08,
+            "max_black_seconds": 3.0,
+            "max_freeze_seconds": 5.0,
+            "max_silence_seconds": 5.0,
+            "min_max_volume_db": -45.0,
+            "black_pixel_threshold": 0.10,
+            "black_picture_ratio": 0.98,
+            "freeze_noise_db": -50.0,
+            "silence_noise_db": -50.0,
+            "fps_tolerance": 0.5,
+        },
     },
 }
 

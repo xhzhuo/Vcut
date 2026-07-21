@@ -11,6 +11,10 @@ from vcut.core.env import _strip_dead_local_proxy
 def test_load_config_applies_unified_defaults() -> None:
     config = load_config()
 
+    assert "beam_size" not in config["asr"]
+    assert "prompt_template" not in config["understanding"]
+    assert "min_clip_duration" not in config["strategy"]
+
     assert config["apis"]["asr"]["api_key_env"] == DEFAULT_API_CONFIG["asr"]["api_key_env"]
     assert config["apis"]["asr"]["resource_id_env"] == DEFAULT_API_CONFIG["asr"]["resource_id_env"]
     assert config["apis"]["asr"]["app_id_env"] == DEFAULT_API_CONFIG["asr"]["app_id_env"]
@@ -30,7 +34,49 @@ def test_load_config_applies_unified_defaults() -> None:
     assert config["asr"]["model_name"] == DEFAULT_MODEL_NAMES["asr"]
     assert config["asr"]["doubao"]["model_name"] == DEFAULT_MODEL_NAMES["asr"]
     assert config["understanding"]["model_name"] == DEFAULT_MODEL_NAMES["understanding"]
+    assert DEFAULT_MODEL_NAMES["understanding"] == "mimo-v2.5"
     assert config["strategy"]["model_name"] == DEFAULT_MODEL_NAMES["strategy"]
+    assert config["strategy"]["selection_optimizer"] == {
+        "enabled": False,
+        "proposal_count": 3,
+        "max_single_repair_rounds": 1,
+        "pair_repair_enabled": True,
+        "early_accept_score": 92,
+        "source_diversity_enabled": True,
+        "max_source_share": 0.5,
+        "fail_when_infeasible": True,
+    }
+    assert config["render"]["quality"]["require_audio"] is True
+    assert config["render"]["quality"]["max_black_seconds"] == 3.0
+    assert config["render"]["quality"]["max_freeze_seconds"] == 5.0
+    assert config["render"]["quality"]["max_silence_seconds"] == 5.0
+
+
+def test_load_config_keeps_legacy_unknown_fields_for_compatibility(tmp_path) -> None:
+    config_path = tmp_path / "legacy.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "asr:",
+                "  beam_size: 5",
+                "  initial_prompt: false",
+                "understanding:",
+                "  prompt_template: legacy",
+                "strategy:",
+                "  min_clip_duration: 3",
+                "  edit_plan_json: edit_plan.json",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_config(str(config_path))
+
+    assert config["asr"]["beam_size"] == 5
+    assert config["asr"]["initial_prompt"] is False
+    assert config["understanding"]["prompt_template"] == "legacy"
+    assert config["strategy"]["min_clip_duration"] == 3
+    assert config["strategy"]["edit_plan_json"] == "edit_plan.json"
 
 
 def test_load_config_allows_models_block_to_override_sections(tmp_path) -> None:
